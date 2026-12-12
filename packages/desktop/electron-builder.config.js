@@ -864,6 +864,7 @@ export default {
           },
         ]
       : []),
+    { from: resolve(workspaceRoot, "scripts/computer_use.py"), to: "tools/computer_use.py" },
     { from: resolve(workspaceRoot, noticesFileName), to: noticesFileName },
     ...(targetPlatform.os === "darwin"
       ? [

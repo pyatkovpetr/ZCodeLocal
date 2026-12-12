@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button.js";
 import { toast } from "@/components/ui/toast.js";
 import { Switch } from "@/components/ui/switch.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
+import { DesktopEngines } from "./DesktopEngines.js";
 import { useServices } from "@/hooks/useServices.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useCuaPermissionStatus } from "@/hooks/useCuaPermissionStatus.js";
@@ -58,7 +59,15 @@ interface ComputerUseSectionProps {
   localWorkspacePath?: string | null;
 }
 
-export function ComputerUseSection({
+export function ComputerUseSection(props: ComputerUseSectionProps) {
+  const availability = resolveComputerUseAvailability(props);
+  if (availability.supported) {
+    return <DesktopEngines linux={availability.kind === "local-linux"} />;
+  }
+  return <LegacyComputerUseSection {...props} />;
+}
+
+function LegacyComputerUseSection({
   isDesktop = false,
   isMacDesktop,
   isWindowsDesktop = false,

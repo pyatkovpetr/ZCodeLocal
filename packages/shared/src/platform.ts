@@ -977,6 +977,7 @@ export interface IPlatformService {
   listSSHConfigAliases(): Promise<SSHConfigAliasOption[]>;
 
   /** 读取宿主环境中的原生 MCP 用户目录配置；手机远控通过已连接桌面 host 转发。 */
+  setupDesktopEngine?(action: "install" | "dexter"): Promise<string | null>;
   loadMcpFromUserDirectory?(
     payload?: LoadCliMcpFromUserDirectoryRequest,
   ): Promise<LoadCliMcpFromUserDirectoryResult>;

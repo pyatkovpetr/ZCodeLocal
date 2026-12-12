@@ -80,6 +80,7 @@ declare global {
       consumeUserGesture(sandboxId: string): Promise<boolean>;
     };
     zcode: {
+      setupDesktopEngine(action: "install" | "dexter"): Promise<string | null>;
       connectRemote(
         options: RemoteTarget,
         requestId?: string,
