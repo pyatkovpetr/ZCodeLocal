@@ -1,5 +1,40 @@
 /** Russian translations（缺失 key 由 IntlProvider 回退到 en-US） */
 const ruRU: Record<string, string> = {
+  "settings.dexterRuntime.title": "Управляемая среда Dexter",
+  "settings.dexterRuntime.description":
+    "Локальная среда MLX для macOS Apple Silicon. Загрузка с GitHub и Hugging Face требует места на диске; перед установкой нужно подтверждение в системном диалоге.",
+  "settings.dexterRuntime.safety":
+    "Установка и синтетические тесты не включают MCP и не выдают разрешения на запись экрана или универсальный доступ. Тесты используют искусственные изображения без захвата экрана, мыши и клавиатуры.",
+  "settings.dexterRuntime.unavailable": "Управление средой недоступно в этом клиенте.",
+  "settings.dexterRuntime.loading": "Загрузка состояния…",
+  "settings.dexterRuntime.install": "Установить",
+  "settings.dexterRuntime.repair": "Восстановить",
+  "settings.dexterRuntime.start": "Запустить",
+  "settings.dexterRuntime.stop": "Остановить",
+  "settings.dexterRuntime.test": "Синтетический тест",
+  "settings.dexterRuntime.cancel": "Отменить операцию",
+  "settings.dexterRuntime.autostart": "Запускать вместе с ZCode",
+  "settings.dexterRuntime.autostartHint":
+    "Запуск только вместе с приложением. Доступ MCP включается отдельно.",
+  "settings.dexterRuntime.unsupported":
+    "Управляемая установка доступна только на macOS Apple Silicon. На Windows можно подключить готовый исполняемый файл ниже.",
+  "settings.dexterRuntime.checks": "Результаты проверок",
+  "settings.dexterRuntime.latency": "{ms} мс",
+  "settings.dexterRuntime.status.unsupported": "Не поддерживается",
+  "settings.dexterRuntime.status.not-installed": "Не установлено",
+  "settings.dexterRuntime.status.stopped": "Установлено · остановлено",
+  "settings.dexterRuntime.status.installing": "Установка / восстановление…",
+  "settings.dexterRuntime.status.starting": "Запуск и прогрев модели…",
+  "settings.dexterRuntime.status.ready": "Сервер запущен · готов",
+  "settings.dexterRuntime.status.stopping": "Остановка…",
+  "settings.dexterRuntime.status.testing": "Синтетическая проверка…",
+  "settings.dexterRuntime.status.error": "Требует внимания",
+  "settings.dexterRuntime.check.pending": "Ожидание",
+  "settings.dexterRuntime.check.running": "Выполняется",
+  "settings.dexterRuntime.check.passed": "Успешно",
+  "settings.dexterRuntime.check.failed": "Ошибка",
+  "settings.dexterRuntime.check.skipped": "Пропущено",
+
   "chat.capsule.todo.running": "Выполняется",
   "chat.capsule.todo.completed": "Завершено",
   "chat.capsule.todo.pending": "Ожидание",

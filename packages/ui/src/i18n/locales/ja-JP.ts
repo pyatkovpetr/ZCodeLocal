@@ -1,5 +1,40 @@
 /** Japanese translations（缺失 key 由 IntlProvider 回退到 en-US） */
 const jaJP: Record<string, string> = {
+  "settings.dexterRuntime.title": "Dexter 管理ランタイム",
+  "settings.dexterRuntime.description":
+    "macOS Apple Silicon にローカル MLX 環境をインストールします。GitHub・Hugging Face からのダウンロードにはディスク容量とシステムダイアログでの確認が必要です。",
+  "settings.dexterRuntime.safety":
+    "インストールと合成テストは MCP を有効化せず、画面収録やアクセシビリティの権限も付与しません。合成画像のみを使い、画面取得やマウス・キーボード操作は行いません。",
+  "settings.dexterRuntime.unavailable": "このクライアントではランタイムを管理できません。",
+  "settings.dexterRuntime.loading": "状態を読み込み中…",
+  "settings.dexterRuntime.install": "インストール",
+  "settings.dexterRuntime.repair": "修復",
+  "settings.dexterRuntime.start": "起動",
+  "settings.dexterRuntime.stop": "停止",
+  "settings.dexterRuntime.test": "合成テストを実行",
+  "settings.dexterRuntime.cancel": "操作をキャンセル",
+  "settings.dexterRuntime.autostart": "ZCode と同時に起動",
+  "settings.dexterRuntime.autostartHint":
+    "アプリ起動時のみ実行します。MCP アクセスは別途設定します。",
+  "settings.dexterRuntime.unsupported":
+    "管理インストールは macOS Apple Silicon のみ対応です。Windows では下で既存の実行ファイルを接続できます。",
+  "settings.dexterRuntime.checks": "検証結果",
+  "settings.dexterRuntime.latency": "{ms} ミリ秒",
+  "settings.dexterRuntime.status.unsupported": "非対応",
+  "settings.dexterRuntime.status.not-installed": "未インストール",
+  "settings.dexterRuntime.status.stopped": "インストール済み・停止中",
+  "settings.dexterRuntime.status.installing": "インストール / 修復中…",
+  "settings.dexterRuntime.status.starting": "起動・モデル準備中…",
+  "settings.dexterRuntime.status.ready": "サーバー稼働中・準備完了",
+  "settings.dexterRuntime.status.stopping": "停止中…",
+  "settings.dexterRuntime.status.testing": "合成検証中…",
+  "settings.dexterRuntime.status.error": "確認が必要",
+  "settings.dexterRuntime.check.pending": "待機中",
+  "settings.dexterRuntime.check.running": "実行中",
+  "settings.dexterRuntime.check.passed": "合格",
+  "settings.dexterRuntime.check.failed": "失敗",
+  "settings.dexterRuntime.check.skipped": "スキップ",
+
   "chat.capsule.todo.running": "進行中",
   "chat.capsule.todo.completed": "完了",
   "chat.capsule.todo.pending": "待機中",

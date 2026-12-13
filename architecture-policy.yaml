@@ -2040,6 +2040,32 @@ modules:
     layers:
       adapters: .
     owner: conversation
+  # dexter-runtime-contract：由 architecture:adopt 登记
+  - id: dexter-runtime-contract
+    roots:
+      - packages/shared/src/dexter-runtime
+    managed: true
+    requires: []
+    publicEntrypoints:
+      - packages/shared/src/dexter-runtime/index.ts
+      - packages/shared/src/dexter-runtime/contract.ts
+    layers:
+      contract: .
+    owner: desktop
+  # desktop-dexter-runtime：由 architecture:adopt 登记
+  - id: desktop-dexter-runtime
+    roots:
+      - packages/desktop/src/main/dexter-runtime
+    managed: true
+    requires:
+      - dexter-runtime-contract
+      - shared
+    publicEntrypoints:
+      - packages/desktop/src/main/dexter-runtime/index.ts
+      - packages/desktop/src/main/dexter-runtime/contract.ts
+    layers:
+      adapters: .
+    owner: desktop
 
 global:
   # 临时时间戳（2026-09-10）：unmanaged-new-file 只约束此日期之后首次入库的文件。

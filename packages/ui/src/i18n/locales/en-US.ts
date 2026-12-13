@@ -1,6 +1,41 @@
 import { requestSecurityMessagesEnUS } from "@/request-security-edition/messages.js";
 /** English translations */
 const enUS: Record<string, string> = {
+  "settings.dexterRuntime.title": "Managed Dexter runtime",
+  "settings.dexterRuntime.description":
+    "Install the local MLX runtime on macOS Apple Silicon. GitHub and Hugging Face downloads require disk space; native confirmation is required before installation.",
+  "settings.dexterRuntime.safety":
+    "Installation and synthetic tests do not enable MCP or grant Screen Recording or Accessibility permissions. Tests use synthetic images only; no screen capture, pointer or keyboard actions.",
+  "settings.dexterRuntime.unavailable": "Managed runtime controls are unavailable in this client.",
+  "settings.dexterRuntime.loading": "Loading runtime status…",
+  "settings.dexterRuntime.install": "Install",
+  "settings.dexterRuntime.repair": "Repair",
+  "settings.dexterRuntime.start": "Start",
+  "settings.dexterRuntime.stop": "Stop",
+  "settings.dexterRuntime.test": "Run synthetic test",
+  "settings.dexterRuntime.cancel": "Cancel operation",
+  "settings.dexterRuntime.autostart": "Start with ZCode",
+  "settings.dexterRuntime.autostartHint":
+    "App-scoped startup only. MCP access remains a separate setting.",
+  "settings.dexterRuntime.unsupported":
+    "Managed installation requires macOS Apple Silicon. Windows can connect an existing executable below.",
+  "settings.dexterRuntime.checks": "Verification checks",
+  "settings.dexterRuntime.latency": "{ms} ms",
+  "settings.dexterRuntime.status.unsupported": "Unsupported",
+  "settings.dexterRuntime.status.not-installed": "Not installed",
+  "settings.dexterRuntime.status.stopped": "Installed · stopped",
+  "settings.dexterRuntime.status.installing": "Installing / repairing…",
+  "settings.dexterRuntime.status.starting": "Starting and warming model…",
+  "settings.dexterRuntime.status.ready": "Server running · ready",
+  "settings.dexterRuntime.status.stopping": "Stopping…",
+  "settings.dexterRuntime.status.testing": "Synthetic verification in progress…",
+  "settings.dexterRuntime.status.error": "Needs attention",
+  "settings.dexterRuntime.check.pending": "Pending",
+  "settings.dexterRuntime.check.running": "Running",
+  "settings.dexterRuntime.check.passed": "Passed",
+  "settings.dexterRuntime.check.failed": "Failed",
+  "settings.dexterRuntime.check.skipped": "Skipped",
+
   "preinstalledTools.purpose.python":
     "Runs document plugin scripts and provides spreadsheet, Word, and PDF libraries",
   "preinstalledTools.purpose.qpdf": "Splits, merges, encrypts, and repairs PDF files",

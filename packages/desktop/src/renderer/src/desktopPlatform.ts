@@ -20,10 +20,20 @@ export function createDesktopPlatform(options: {
         {
           subscribe: (listener) => window.zcode.onAppControlNavigationMessage(listener),
           register: (generation) =>
-            window.zcode.sendAppControlNavigation({ type: "register", generation }),
+            window.zcode.sendAppControlNavigation({
+              type: "register",
+              generation,
+            }),
           unregister: (generation) =>
-            window.zcode.sendAppControlNavigation({ type: "unregister", generation }),
-          reply: (message) => window.zcode.sendAppControlNavigation({ type: "result", ...message }),
+            window.zcode.sendAppControlNavigation({
+              type: "unregister",
+              generation,
+            }),
+          reply: (message) =>
+            window.zcode.sendAppControlNavigation({
+              type: "result",
+              ...message,
+            }),
         },
         handler,
         crypto.randomUUID(),
@@ -73,6 +83,9 @@ export function createDesktopPlatform(options: {
     listWSLDistros: () => window.zcode.listWSLDistros(),
     listDockerContainers: () => window.zcode.listDockerContainers(),
     listSSHConfigAliases: () => window.zcode.listSSHConfigAliases(),
+    getDexterRuntimeState: () => window.zcode.getDexterRuntimeState(),
+    executeDexterRuntimeCommand: (command) => window.zcode.executeDexterRuntimeCommand(command),
+    onDexterRuntimeState: (callback) => window.zcode.onDexterRuntimeState(callback),
     setupDesktopEngine: (action) => window.zcode.setupDesktopEngine(action),
     loadMcpFromUserDirectory: (payload) => window.zcode.loadMcpFromUserDirectory(payload),
     saveMcpToUserDirectory: (payload) => window.zcode.saveMcpToUserDirectory(payload),
@@ -211,7 +224,12 @@ export function createDesktopPlatform(options: {
       Promise.resolve({ runningAgentSessionCount: 0 }),
     getZCodeStdioTapDevState: () =>
       window.zcode.getZCodeStdioTapDevState?.() ??
-      Promise.resolve({ enabled: false, visible: false, logDir: "", statePath: "" }),
+      Promise.resolve({
+        enabled: false,
+        visible: false,
+        logDir: "",
+        statePath: "",
+      }),
     executePreinstalledToolsCommand: (command) =>
       window.zcode.executePreinstalledToolsCommand!(command),
     getPreinstalledToolsState: () => window.zcode.getPreinstalledToolsState!(),

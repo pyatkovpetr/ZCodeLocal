@@ -1,5 +1,9 @@
 # Computer Use producer 检测
 
+## ZCodeLocal macOS 验收
+
+本地 MCP 驱动独立于内置 Helper。打开设置 → Computer Use，使用 `useZCodeIntl()` 的 `locale` 显示俄文或英文安装按钮、驱动选择和授权说明。未确认安装时不得下载或启用驱动。
+
 ## 规则
 
 Computer Use 的真实实现来自 workspace 包 `@zcode/zcode-cua`（producer）。开源导出用 `packages/zcode-cua`

@@ -1,6 +1,40 @@
 import { requestSecurityMessagesZhCN } from "@/request-security-edition/messages.js";
 /** 中文翻译 */
 const zhCN: Record<string, string> = {
+  "settings.dexterRuntime.title": "Dexter 托管运行环境",
+  "settings.dexterRuntime.description":
+    "在 macOS Apple Silicon 上安装本地 MLX 环境。从 GitHub 和 Hugging Face 下载需要磁盘空间；安装前须在系统对话框中确认。",
+  "settings.dexterRuntime.safety":
+    "安装和合成测试不会启用 MCP，也不会授予屏幕录制或辅助功能权限。测试仅使用合成图像，不截屏、不操作鼠标或键盘。",
+  "settings.dexterRuntime.unavailable": "此客户端不支持管理运行环境。",
+  "settings.dexterRuntime.loading": "正在加载运行状态…",
+  "settings.dexterRuntime.install": "安装",
+  "settings.dexterRuntime.repair": "修复",
+  "settings.dexterRuntime.start": "启动",
+  "settings.dexterRuntime.stop": "停止",
+  "settings.dexterRuntime.test": "运行合成测试",
+  "settings.dexterRuntime.cancel": "取消操作",
+  "settings.dexterRuntime.autostart": "随 ZCode 启动",
+  "settings.dexterRuntime.autostartHint": "仅随应用启动。MCP 访问权限需单独设置。",
+  "settings.dexterRuntime.unsupported":
+    "托管安装仅支持 macOS Apple Silicon。Windows 可在下方连接已有可执行文件。",
+  "settings.dexterRuntime.checks": "验证检查",
+  "settings.dexterRuntime.latency": "{ms} 毫秒",
+  "settings.dexterRuntime.status.unsupported": "不支持",
+  "settings.dexterRuntime.status.not-installed": "未安装",
+  "settings.dexterRuntime.status.stopped": "已安装 · 已停止",
+  "settings.dexterRuntime.status.installing": "正在安装 / 修复…",
+  "settings.dexterRuntime.status.starting": "正在启动并预热模型…",
+  "settings.dexterRuntime.status.ready": "服务运行中 · 已就绪",
+  "settings.dexterRuntime.status.stopping": "正在停止…",
+  "settings.dexterRuntime.status.testing": "正在进行合成验证…",
+  "settings.dexterRuntime.status.error": "需要处理",
+  "settings.dexterRuntime.check.pending": "待检查",
+  "settings.dexterRuntime.check.running": "检查中",
+  "settings.dexterRuntime.check.passed": "通过",
+  "settings.dexterRuntime.check.failed": "失败",
+  "settings.dexterRuntime.check.skipped": "已跳过",
+
   "preinstalledTools.purpose.python": "用于运行文档插件的脚本，并提供表格、Word、PDF 处理库",
   "preinstalledTools.purpose.qpdf": "用于 PDF 拆分、合并、加密和修复",
   "preinstalledTools.purpose.pandoc": "用于读取 Word 文档的内容",

@@ -1,5 +1,40 @@
 /** Korean translations（缺失 key 由 IntlProvider 回退到 en-US） */
 const koKR: Record<string, string> = {
+  "settings.dexterRuntime.title": "Dexter 관리 런타임",
+  "settings.dexterRuntime.description":
+    "macOS Apple Silicon에 로컬 MLX 환경을 설치합니다. GitHub 및 Hugging Face 다운로드에는 디스크 공간이 필요하며 설치 전 시스템 대화상자에서 확인해야 합니다.",
+  "settings.dexterRuntime.safety":
+    "설치 및 합성 테스트는 MCP를 활성화하거나 화면 기록 및 손쉬운 사용 권한을 부여하지 않습니다. 합성 이미지만 사용하며 화면 캡처, 마우스 및 키보드 조작은 하지 않습니다.",
+  "settings.dexterRuntime.unavailable": "이 클라이언트에서는 런타임을 관리할 수 없습니다.",
+  "settings.dexterRuntime.loading": "런타임 상태 로드 중…",
+  "settings.dexterRuntime.install": "설치",
+  "settings.dexterRuntime.repair": "복구",
+  "settings.dexterRuntime.start": "시작",
+  "settings.dexterRuntime.stop": "중지",
+  "settings.dexterRuntime.test": "합성 테스트 실행",
+  "settings.dexterRuntime.cancel": "작업 취소",
+  "settings.dexterRuntime.autostart": "ZCode와 함께 시작",
+  "settings.dexterRuntime.autostartHint":
+    "앱 시작 시에만 실행합니다. MCP 접근은 별도로 설정합니다.",
+  "settings.dexterRuntime.unsupported":
+    "관리 설치는 macOS Apple Silicon만 지원합니다. Windows에서는 아래에서 기존 실행 파일을 연결할 수 있습니다.",
+  "settings.dexterRuntime.checks": "검증 결과",
+  "settings.dexterRuntime.latency": "{ms} 밀리초",
+  "settings.dexterRuntime.status.unsupported": "지원하지 않음",
+  "settings.dexterRuntime.status.not-installed": "설치되지 않음",
+  "settings.dexterRuntime.status.stopped": "설치됨 · 중지됨",
+  "settings.dexterRuntime.status.installing": "설치 / 복구 중…",
+  "settings.dexterRuntime.status.starting": "시작 및 모델 준비 중…",
+  "settings.dexterRuntime.status.ready": "서버 실행 중 · 준비됨",
+  "settings.dexterRuntime.status.stopping": "중지 중…",
+  "settings.dexterRuntime.status.testing": "합성 검증 진행 중…",
+  "settings.dexterRuntime.status.error": "확인 필요",
+  "settings.dexterRuntime.check.pending": "대기 중",
+  "settings.dexterRuntime.check.running": "실행 중",
+  "settings.dexterRuntime.check.passed": "통과",
+  "settings.dexterRuntime.check.failed": "실패",
+  "settings.dexterRuntime.check.skipped": "건너뜀",
+
   "chat.capsule.todo.running": "진행 중",
   "chat.capsule.todo.completed": "완료",
   "chat.capsule.todo.pending": "대기 중",

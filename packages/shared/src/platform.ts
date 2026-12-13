@@ -268,7 +268,11 @@ export type BrowserGuestAttachRejectReason =
 /** Renderer 上报 guest 后 main 返回的绑定结果；拒绝不能再被伪装成无返回的 ready timeout。 */
 export type BrowserGuestAttachResult =
   | { ok: true; guestGeneration: number }
-  | { ok: false; reason: BrowserGuestAttachRejectReason; recoveryRequested: boolean };
+  | {
+      ok: false;
+      reason: BrowserGuestAttachRejectReason;
+      recoveryRequested: boolean;
+    };
 
 /** 已安装的编辑器/终端信息 */
 export interface EditorInfo {
@@ -752,7 +756,10 @@ export function unwrapRemoteWorkspaceBindResult(
   result: BindRemoteWorkspaceSessionContextIpcResult,
 ): BindRemoteWorkspaceSessionContextResult {
   if (result.success) return result.result;
-  const error = new Error(result.error) as Error & { code?: string; retryable?: boolean };
+  const error = new Error(result.error) as Error & {
+    code?: string;
+    retryable?: boolean;
+  };
   if (result.reasonCode) error.code = result.reasonCode;
   if (result.retryable !== undefined) error.retryable = result.retryable;
   throw error;
@@ -977,6 +984,13 @@ export interface IPlatformService {
   listSSHConfigAliases(): Promise<SSHConfigAliasOption[]>;
 
   /** 读取宿主环境中的原生 MCP 用户目录配置；手机远控通过已连接桌面 host 转发。 */
+  getDexterRuntimeState?(): Promise<import("./dexter-runtime/contract.js").DexterRuntimeState>;
+  executeDexterRuntimeCommand?(
+    command: import("./dexter-runtime/contract.js").DexterRuntimeCommand,
+  ): Promise<void>;
+  onDexterRuntimeState?(
+    callback: (state: import("./dexter-runtime/contract.js").DexterRuntimeState) => void,
+  ): () => void;
   setupDesktopEngine?(action: "install" | "dexter"): Promise<string | null>;
   loadMcpFromUserDirectory?(
     payload?: LoadCliMcpFromUserDirectoryRequest,

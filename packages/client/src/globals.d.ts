@@ -80,6 +80,13 @@ declare global {
       consumeUserGesture(sandboxId: string): Promise<boolean>;
     };
     zcode: {
+      getDexterRuntimeState(): Promise<import("@zcode/shared/dexter-runtime").DexterRuntimeState>;
+      executeDexterRuntimeCommand(
+        command: import("@zcode/shared/dexter-runtime").DexterRuntimeCommand,
+      ): Promise<void>;
+      onDexterRuntimeState(
+        callback: (state: import("@zcode/shared/dexter-runtime").DexterRuntimeState) => void,
+      ): () => void;
       setupDesktopEngine(action: "install" | "dexter"): Promise<string | null>;
       connectRemote(
         options: RemoteTarget,

@@ -75,7 +75,9 @@ const shouldEnableMacSigning =
 const workspaceRoot = resolve(import.meta.dirname, "../..");
 const desktopPackageRoot = import.meta.dirname;
 // Computer Use Helper（macOS .app、Windows runtime）只随真实 producer 打包；开源占位包下跳过随包资源与校验。
-const shouldPackageComputerUseHelper = isRealComputerUseProducerInstalled({ desktopPackageRoot });
+const shouldPackageComputerUseHelper = isRealComputerUseProducerInstalled({
+  desktopPackageRoot,
+});
 const HELPER_FILENAME = "zcode-browser-import-helper.exe";
 // 预装工具的 Windows 入口 shim 会被复制到用户的预装 bin 目录，由 Agent 直接运行，必须与 App 同一签名。
 const PREINSTALLED_ENTRY_SHIM = "preinstalled-entry-shim/zcode-preinstalled-entry-shim.exe";
@@ -631,7 +633,9 @@ async function writeInstallerProcessHelperDefine(context, archName) {
   if (!existsSync(helperPath)) {
     throw new Error(`Installer process helper missing after pack: ${helperPath}`);
   }
-  mkdirSync(join(desktopPackageRoot, "build", "generated"), { recursive: true });
+  mkdirSync(join(desktopPackageRoot, "build", "generated"), {
+    recursive: true,
+  });
   await writeFile(
     join(desktopPackageRoot, "build", "generated", `zcode-process-helper-${archName}.nsh`),
     installerProcessHelperDefineLine(context.appOutDir),
@@ -864,7 +868,15 @@ export default {
           },
         ]
       : []),
-    { from: resolve(workspaceRoot, "scripts/computer_use.py"), to: "tools/computer_use.py" },
+    {
+      from: resolve(workspaceRoot, "scripts/computer_use.py"),
+      to: "tools/computer_use.py",
+    },
+    {
+      from: resolve(workspaceRoot, "scripts"),
+      to: "tools",
+      filter: ["dexter_*.py", "dexter_*.sh"],
+    },
     { from: resolve(workspaceRoot, noticesFileName), to: noticesFileName },
     ...(targetPlatform.os === "darwin"
       ? [

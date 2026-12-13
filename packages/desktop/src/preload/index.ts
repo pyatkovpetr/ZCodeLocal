@@ -355,6 +355,22 @@ contextBridge.exposeInMainWorld("zcode", {
   listDockerContainers: () => ipcRenderer.invoke(PlatformChannels.ListDockerContainers),
   listSSHConfigAliases: (): Promise<SSHConfigAliasOption[]> =>
     ipcRenderer.invoke(PlatformChannels.ListSSHConfigAliases),
+  getDexterRuntimeState: () => ipcRenderer.invoke(PlatformChannels.GetDexterRuntimeState),
+  executeDexterRuntimeCommand: (
+    command: import("@zcode/shared/dexter-runtime").DexterRuntimeCommand,
+  ) => ipcRenderer.invoke(PlatformChannels.ExecuteDexterRuntimeCommand, command),
+  onDexterRuntimeState: (
+    callback: (state: import("@zcode/shared/dexter-runtime").DexterRuntimeState) => void,
+  ) => {
+    const handler = (
+      _event: unknown,
+      state: import("@zcode/shared/dexter-runtime").DexterRuntimeState,
+    ) => callback(state);
+    ipcRenderer.on(PlatformChannels.DexterRuntimeState, handler);
+    return () => {
+      ipcRenderer.removeListener(PlatformChannels.DexterRuntimeState, handler);
+    };
+  },
   setupDesktopEngine: (action: "install" | "dexter") =>
     ipcRenderer.invoke(PlatformChannels.SetupDesktopEngine, action),
   loadMcpFromUserDirectory: (payload?: LoadCliMcpFromUserDirectoryRequest) =>
@@ -1019,7 +1035,10 @@ contextBridge.exposeInMainWorld("zcode", {
   getFileApplications: (target: FileApplicationTarget) =>
     ipcRenderer.invoke(PlatformChannels.GetFileApplications, target),
   openFileWithApplication: (applicationId: string, target: FileApplicationTarget) =>
-    ipcRenderer.invoke(PlatformChannels.OpenFileWithApplication, { applicationId, target }),
+    ipcRenderer.invoke(PlatformChannels.OpenFileWithApplication, {
+      applicationId,
+      target,
+    }),
   getApplicationIcon: (request: string | ApplicationIconRequest) =>
     ipcRenderer.invoke(PlatformChannels.GetApplicationIcon, request),
   /** 用指定编辑器打开路径 */

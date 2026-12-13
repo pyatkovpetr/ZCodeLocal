@@ -139,6 +139,48 @@ describe("设置项模糊搜索", () => {
     await $('[data-testid="settings-search-dialog"]').waitForDisplayed({ reverse: true });
   });
 
+  it("SS05：Dexter 设置只读展示真实主进程状态，不触发下载或测试", async () => {
+    await clickTestIdByDom(testId(TID_SETTINGS_SECTION_NAV, "computerUse"));
+    const snapshot = await browser.execute(async () => {
+      const api = (
+        window as typeof window & {
+          zcode?: {
+            getDexterRuntimeState?: () => Promise<
+              import("@zcode/shared/dexter-runtime").DexterRuntimeState
+            >;
+          };
+        }
+      ).zcode;
+      if (!api?.getDexterRuntimeState) throw new Error("Missing real Dexter runtime bridge");
+      return api.getDexterRuntimeState();
+    });
+    const panel = $('[data-testid="dexter-runtime"]');
+    await panel.waitForDisplayed();
+    await browser.waitUntil(
+      async () => Number(await panel.getAttribute("data-revision")) >= snapshot.revision,
+    );
+    expect(await panel.getAttribute("data-supported")).toBe(String(snapshot.supported));
+    expect(await panel.getAttribute("data-installed")).toBe(String(snapshot.installed));
+    if (snapshot.supported) {
+      for (const action of ["install", "repair", "start", "stop", "test"]) {
+        expect(await $(`[data-testid="dexter-runtime-${action}"]`).isExisting()).toBe(true);
+      }
+      expect(await $('[data-testid="dexter-runtime-autostart"]').getAttribute("aria-checked")).toBe(
+        String(snapshot.autostart),
+      );
+      expect(await $('[data-testid="dexter-runtime-safety"]').isDisplayed()).toBe(true);
+    } else {
+      expect(await $('[data-testid="dexter-runtime-install"]').isExisting()).toBe(false);
+    }
+    await clickTestIdByDom(testId(TID_SETTINGS_SECTION_NAV, "general"));
+    await clickTestIdByDom(testId(TID_SETTINGS_SECTION_NAV, "computerUse"));
+    await panel.waitForDisplayed();
+    await browser.waitUntil(
+      async () => Number(await panel.getAttribute("data-revision")) >= snapshot.revision,
+    );
+    await clickTestIdByDom(testId(TID_SETTINGS_SECTION_NAV, "general"));
+  });
+
   it("SS04：高亮自动消失，重复命中重新计时且保留焦点和位置", async () => {
     const id = "settings.uiFontSize";
     const locate = async () => {

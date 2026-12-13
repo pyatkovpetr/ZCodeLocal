@@ -301,6 +301,9 @@ export const PlatformChannels = {
   /** Renderer → Main：列出 SSH config 里可用于快速填表的 alias */
   ListSSHConfigAliases: "zcode:list-ssh-config-aliases",
   /** Renderer → Main：从用户目录加载 CLI MCP 配置 */
+  GetDexterRuntimeState: "zcode:dexter-runtime:get-state",
+  ExecuteDexterRuntimeCommand: "zcode:dexter-runtime:command",
+  DexterRuntimeState: "zcode:dexter-runtime:state",
   SetupDesktopEngine: "zcode:setup-desktop-engine",
   LoadMcpFromUserDirectory: "zcode:load-mcp-from-user-directory",
   /** Renderer → Main：保存 CLI MCP 配置到用户目录 */
