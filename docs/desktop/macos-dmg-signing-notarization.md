@@ -1,6 +1,32 @@
 # macOS DMG Signing And Notarization
 
-## 背景
+## ZCodeLocal: сборка на macOS
+
+Запускайте из корня проекта после подготовки зависимостей. Для Intel замените `arm64` на `x64`. Для каждого релиза используйте чистый выходной каталог. Не публикуйте файлы до успешного завершения всей команды.
+
+```sh
+# Community — режим по умолчанию, без аккаунта Apple
+ZCODE_MAC_SIGN_MODE=adhoc pnpm bundle:desktop -- --os mac --arch arm64
+```
+
+Проверяется локальная подпись приложения, а не доверие Gatekeeper. После загрузки из интернета возможны предупреждения macOS, после обновления может понадобиться повторная выдача разрешений. Не отключайте системные проверки.
+
+```sh
+# Один раз на доверенной машине с Xcode и сертификатом Developer ID Application
+xcrun notarytool store-credentials zcodelocal-release
+
+# Для релиза замените пример на имя своего сертификата из Keychain
+ZCODE_MAC_SIGN_MODE=developer-id \
+APPLE_SIGNING_IDENTITY='Developer ID Application: Example (ABCDEFGHIJ)' \
+ZCODE_NOTARY_PROFILE=zcodelocal-release \
+pnpm bundle:desktop -- --os mac --arch arm64
+```
+
+Сертификат и его закрытый ключ должны быть доступны в связке ключей. Профиль хранит данные для нотарификации, не добавляйте их в репозиторий. Если включён CUA Helper, подготовьте его отдельно с подписью и билетом Apple. `ZCODE_ENABLE_MAC_SIGN=1` также требует официальный режим и профиль. В этом режиме сборка отправляет приложение и DMG в Apple; повторно выполнять старые шаги CI ниже не нужно. Для обновлений используется ZIP. Считайте SHA-256 установщика только после прикрепления билета. Перед публикацией проверьте установку из браузера и обновление с предыдущей версии на отдельном Mac.
+
+## История и отдельная схема CI исходного проекта
+
+### 背景
 
 macOS release DMG 是用户从浏览器下载后直接交给 Gatekeeper 评估的最终分发物。3.1.2 曾出现 DMG 已经通过 `notarytool` 并执行 `stapler staple`，但 DMG 本体没有 Developer ID 签名的情况；带 Chrome quarantine 的下载文件会被 `spctl -t open/install` 判定为 `source=no usable signature`，导致部分用户安装失败。
 

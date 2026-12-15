@@ -9,6 +9,7 @@ import { runCommand, runCommandAndReadStdout } from "../../scripts/spawn-command
 import { loadBuiltinProviderConfig } from "../../scripts/builtin-provider-config.mjs";
 import { noticesFileName, stageElectronNotices } from "../../scripts/third-party-notices.mjs";
 import { resolveNativeSearchReleasePlan } from "../../scripts/native-search-tools-config.mjs";
+import { resolveMacSigning, finishMacSigning } from "../../scripts/macos-signing.mjs";
 import { getBuildMetadata } from "./scripts/build-metadata.mjs";
 import { collectRuntimeModuleClosureEntries } from "./scripts/runtime-dependency-closure.mjs";
 import {
@@ -67,11 +68,8 @@ const nativeSearchReleasePlan = resolveNativeSearchReleasePlan({
   platform: targetPlatform.os,
   arch: targetPlatform.arch,
 });
-const rawMacSigningIdentity = process.env.APPLE_SIGNING_IDENTITY || process.env.CSC_NAME;
-const macSigningIdentity =
-  rawMacSigningIdentity?.replace(/^Developer ID Application:\s*/, "") ?? null;
-const shouldEnableMacSigning =
-  process.env.ZCODE_ENABLE_MAC_SIGN === "1" && Boolean(macSigningIdentity);
+const macSigning = targetPlatform.os === "darwin" ? resolveMacSigning(process.env) : null;
+const officialMac = macSigning?.mode === "developer-id";
 const workspaceRoot = resolve(import.meta.dirname, "../..");
 const desktopPackageRoot = import.meta.dirname;
 // Computer Use Helper（macOS .app、Windows runtime）只随真实 producer 打包；开源占位包下跳过随包资源与校验。
@@ -253,18 +251,6 @@ const shouldEnableWindowsVsign =
 const commandStdoutMaxBuffer = 64 * 1024 * 1024;
 // 产物后缀只标记后端环境（_TEST）；身份靠 productName 区分，生产后端的 Preview 包没有后缀。
 const desktopArtifactEnvSuffix = resolveDesktopArtifactSuffix(process.env);
-
-// Preview 是内部签名测试包。CI 明确打开 macOS 签名时若没有身份，必须在生成未签名包前失败，
-// 避免“产物存在”被误认为已经走完和生产版相同的签名链路。
-if (
-  desktopProductIdentity.flavor === "preview" &&
-  process.env.ZCODE_ENABLE_MAC_SIGN === "1" &&
-  !macSigningIdentity
-) {
-  throw new Error(
-    "ZCode Preview macOS packaging requires APPLE_SIGNING_IDENTITY or CSC_NAME when ZCODE_ENABLE_MAC_SIGN=1",
-  );
-}
 
 const PACKAGING_PRUNE_PATTERNS = [
   "!**/*.map",
@@ -833,7 +819,16 @@ export default {
       );
     }
   },
+  artifactBuildCompleted: async ({ file }) => {
+    if (officialMac && file?.endsWith(".dmg")) {
+      await finishMacSigning(macSigning, file, desktopProductIdentity.appId);
+    }
+  },
   afterSign: async (context) => {
+    if (context.electronPlatformName === "darwin") {
+      const app = join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`);
+      await finishMacSigning(macSigning, app, desktopProductIdentity.appId);
+    }
     if (context.electronPlatformName === "win32") {
       assertSignedWindowsHelper(context, "tools/runtime-host/zcode-runtime-host.exe");
       assertSignedWindowsHelper(context, "tools/runtime-host/zcode-installer-process-helper.exe");
@@ -1017,31 +1012,19 @@ export default {
       // 语音输入（docs/chat/composer-voice-input.md）：缺失该 key 时 askForMediaAccess 直接失败。
       NSMicrophoneUsageDescription: `${desktopProductIdentity.productName} needs microphone access to turn your speech into text when you use voice input.`,
     },
-    // 预签名脚本走的是原生 codesign，要求完整的 "Developer ID Application: ..." 身份串；
-    // 但 electron-builder 的 mac.identity 在 26.x 下会拒绝带此前缀的名字。
-    // 这里仅对 electron-builder 侧做前缀归一化，避免本地预签名和最终 .app 签名互相打架。
-    // z-code 之前只有本地未签名打包配置，CI 即使注入了证书变量，
-    // electron-builder 也不会自动切到 hardened runtime / entitlement 这套发布参数。
-    // 这里显式收拢到环境开关，保证本地开发不被签名配置绑死，CI 发布时再按需打开。
-    identity: shouldEnableMacSigning ? macSigningIdentity : null,
-    // macOS 产物采用“build 阶段签名 + 独立公证阶段”的两段式流水线。
-    // 如果这里不显式关闭 electron-builder 内置 notarize，它会在 build 阶段读取 Apple 凭据后直接尝试公证，
-    // 并强制要求 APPLE_APP_SPECIFIC_PASSWORD，导致 build 还没产出 DMG 就提前失败。
+    // 未签名的 Electron 外壳不能代表最终应用；本地包也必须在资源写入后重新签名。
+    identity: macSigning?.identity ?? null,
+    forceCodeSigning: Boolean(macSigning),
+    type: "distribution",
+    ...(!officialMac ? { timestamp: "none" } : {}),
     notarize: false,
-    hardenedRuntime: shouldEnableMacSigning,
+    hardenedRuntime: officialMac,
     gatekeeperAssess: false,
     entitlements: "build/entitlements.mac.plist",
     entitlementsInherit: "build/entitlements.mac.inherit.plist",
-    // runtime 可执行文件已在打包前的独立预签名阶段完成签名，
-    // electron-builder 在签主 app 时若继续深度扫描这些目录，会显著拉长 macOS codesign 时长。
-    // 这里按“任意前缀 + Contents/Resources”匹配绝对路径，避免 ^Contents/... 在 CI 中无法命中。
-    // 命中后可跳过已预签名目录的重复签名/遍历，同时保留主 app 与框架签名。
-    // CUA Helper 在独立 job 中已完成 Developer ID 签名和 notarization staple；
-    // electron-builder 若再次签名嵌套 Helper 会改变 CDHash，使最终用户包中的 staple 失效。
+    // 正式包也要覆盖 glm 和 tools 中的原生文件；仅保留独立签名、公证的 CUA Helper。
     signIgnore: [
       "[/\\\\]Contents[/\\\\]Resources[/\\\\]cua-helper([/\\\\]|$)",
-      "[/\\\\]Contents[/\\\\]Resources[/\\\\]glm([/\\\\]|$)",
-      "[/\\\\]Contents[/\\\\]Resources[/\\\\]tools([/\\\\]|$)",
     ],
   },
   win: {
@@ -1097,6 +1080,8 @@ export default {
     fpm: ["-d", "mesa-libgbm", "-d", "alsa-lib"],
   },
   dmg: {
+    // staple 会改变 DMG 内容；正式版只用已完成公证的应用生成 ZIP 更新元数据。
+    ...(officialMac ? { sign: true, writeUpdateInfo: false } : {}),
     // 当前安装包携带的运行时资源（尤其 agent node_modules）体积已超过默认 DMG 估算值。
     // 之前依赖自动容量时，生成的 DMG 挂载卷只有约 1.9Gi，复制 .app 过程中会因为空间耗尽
     // 丢失 Electron Framework 主二进制，安装后启动直接报 DYLD Library missing。
