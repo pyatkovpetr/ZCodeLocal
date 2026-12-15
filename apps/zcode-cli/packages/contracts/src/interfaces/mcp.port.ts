@@ -489,6 +489,8 @@ export interface McpCallToolOptions {
    * 自动重试只在会话过期或连接关闭时发生一次，见 `docs/mcp-async-tool-catalog-cache.md`。
    */
   retryAllowed?: () => boolean;
+  /** 仅在重连成功且允许重放后通知调用方，不参与重试决策。 */
+  onRetry?: () => void;
   signal?: AbortSignal;
   timeoutMs?: number;
   /** 收到服务端进度通知时回调；SDK 侧同时以 resetTimeoutOnProgress 让每次进度重置超时。 */

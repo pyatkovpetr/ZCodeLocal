@@ -933,10 +933,12 @@ describe("createMcpAdapter", () => {
       );
       clientCallToolMock.mockRejectedValueOnce(new SdkError(code, message));
       try {
-        const call = adapter.callTool({ serverName: "demo", toolName: "ping" });
+        const onRetry = vi.fn();
+        const call = adapter.callTool({ serverName: "demo", toolName: "ping" }, { onRetry });
         if (calls === 2) await expect(call).resolves.toMatchObject({ content: [{ text: "ok" }] });
         else await expect(call).rejects.toThrow();
         expect(clientCallToolMock).toHaveBeenCalledTimes(calls);
+        expect(onRetry).toHaveBeenCalledTimes(calls - 1);
       } finally {
         await adapter.close();
       }

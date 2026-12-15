@@ -1,5 +1,7 @@
 // MCP tool bridge - projects MCP descriptors into core tool entries
 
+import { startDexterCall } from "../telemetry/runtime-telemetry.js";
+
 import {
   modelMessageContentToText,
   resolveMcpToolVisibility,
@@ -296,6 +298,7 @@ export function createMcpToolEntry(
       const unavailable = target?.checkTarget();
       if (unavailable) throw unavailableToolError(name, unavailable);
       const startedAt = Date.now();
+      const timing = startDexterCall(descriptor.serverName);
       const result = await mcpPort
         .callTool(
           {
@@ -326,6 +329,7 @@ export function createMcpToolEntry(
           },
           {
             signal: context.abortSignal,
+            ...(timing ? { onRetry: timing.onRetry } : {}),
             timeoutMs,
             // MCP 进度通知（A8）→ ToolCallProgress：与 Bash 输出进度同一事件，UI 走已有工具行进度路径。
             ...(context.emitEvent
@@ -343,6 +347,7 @@ export function createMcpToolEntry(
               : {}),
           },
         )
+        .finally(timing?.finish)
         .catch((error: unknown) => {
           // 修复原因：调用期 401 由 adapter 发起授权，链接发布后以原始错误结束这次调用；原始错误
           // 不告诉模型需要用户授权。此时 server 已是 needs-auth，改用与执行准入相同的固定文本。

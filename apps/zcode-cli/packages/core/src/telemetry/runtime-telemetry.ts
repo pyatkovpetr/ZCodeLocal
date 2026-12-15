@@ -1,3 +1,8 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { constants } from "node:fs";
+import { mkdir, open } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type {
   AgentExecutionTelemetryPort,
   AgentStepSpanWriter,
@@ -13,6 +18,7 @@ import type {
   MessageId,
   ModelAttemptSpanWriter,
   ModelCallSpanWriter,
+  ModelNetworkStatusEvent,
   SessionId,
   SessionTaskType,
   SyntheticUserMessageSource,
@@ -252,4 +258,114 @@ function normalizeInputSource(
   inputSource: SyntheticUserMessageSource | undefined,
 ): "user" | SyntheticUserMessageSource {
   return inputSource ?? "user";
+}
+
+const MAX_BYTES = 1024 * 1024;
+const DEXTER_SERVER = "zcode-dexter";
+const turns = new AsyncLocalStorage<DexterTurn>();
+let writes = Promise.resolve();
+
+// Only numeric aggregates enter the file. Never serialize a trace, event or tool object.
+class DexterTurn {
+  inference = 0;
+  roundtrip = 0;
+  calls = 0;
+  retries = 0;
+}
+
+export function startDexterModelStep(recovery: boolean) {
+  const turn = turns.getStore();
+  if (!turn) return;
+  const start = performance.now();
+  let attemptStart: number | undefined;
+  let queued = 0;
+  let observed = false;
+  return {
+    status(event: ModelNetworkStatusEvent) {
+      if (event.type === "model_request_admitted") {
+        queued = Number.isFinite(event.queuedMs) ? Math.max(0, event.queuedMs) : 0;
+      } else if (event.type === "model_request_started") {
+        if (event.attempt > 1 || (recovery && !observed)) turn.retries++;
+        observed = true;
+        attemptStart = performance.now();
+      } else if (
+        event.type === "model_request_completed" ||
+        event.type === "model_request_failed"
+      ) {
+        const elapsed = event.durationMs;
+        if (elapsed !== undefined && Number.isFinite(elapsed) && elapsed >= 0) {
+          // runner 从准入前开始计时，排队等待不属于模型推理。
+          turn.inference += Math.max(0, elapsed - queued);
+          observed = true;
+        } else if (attemptStart !== undefined) {
+          turn.inference += performance.now() - attemptStart;
+        }
+        queued = 0;
+        attemptStart = undefined;
+      }
+    },
+    finish() {
+      // Custom model ports may not emit statuses; a cancelled stream may lack a terminal event.
+      if (!observed || attemptStart !== undefined)
+        turn.inference += performance.now() - (attemptStart ?? start);
+      if (!observed && recovery) turn.retries++;
+    },
+  };
+}
+
+export function startDexterCall(server: string) {
+  const turn = turns.getStore();
+  if (!turn || server !== DEXTER_SERVER) return;
+  const start = performance.now();
+  turn.calls++;
+  return {
+    onRetry() {
+      turn.retries++;
+    },
+    finish() {
+      turn.roundtrip += performance.now() - start;
+    },
+  };
+}
+
+export function withDexterTurn<T>(startedAt: number, run: () => Promise<T>): Promise<T> {
+  if (process.env.ZCODE_DEXTER_TELEMETRY === "0") return run();
+  const turn = new DexterTurn();
+  return turns.run(turn, run).finally(() => {
+    if (!turn.calls || process.env.ZCODE_DEXTER_TELEMETRY === "0") return;
+    const end = Date.now();
+    const line =
+      JSON.stringify({
+        ts_ms: end,
+        started_at_ms: startedAt,
+        scenario_duration_ms: Math.max(0, end - startedAt),
+        llm_inference_ms: Math.round(turn.inference),
+        mcp_roundtrip_ms: Math.round(turn.roundtrip),
+        retry_count: turn.retries,
+        mcp_call_count: turn.calls,
+      }) + "\n";
+    writes = writes
+      .then(() => appendLocal(line))
+      .catch(() => {
+        // Best-effort local diagnostics must never change the turn result or expose an I/O path.
+      });
+    return writes;
+  });
+}
+
+async function appendLocal(line: string): Promise<void> {
+  const base = process.env.ZCODE_DATA_BASE_DIR?.trim() || homedir();
+  const dir = join(base, ".zcode", "cli", "computer-use", "dexter", "telemetry");
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const flags =
+    constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0);
+  const file = await open(join(dir, "cli.jsonl"), flags, 0o600);
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.nlink !== 1) return;
+    if (stat.size + Buffer.byteLength(line) > MAX_BYTES) await file.truncate(0);
+    await file.appendFile(line);
+  } finally {
+    await file.close();
+  }
 }

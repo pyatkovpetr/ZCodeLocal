@@ -1,3 +1,4 @@
+import { startDexterModelStep } from "../../telemetry/runtime-telemetry.js";
 import { committedToolSearchDelivery } from "./turn-output-token-continuation.js";
 import type { ToolSearchExecutionContext } from "@zcode/contracts";
 import { getTurnTools } from "./turn-tool-visibility.js";
@@ -238,7 +239,9 @@ async function runModelBackedTurnStepImpl(
   state.pendingStreamRecoveryRequest = undefined;
   let latestModelRequestId: string | undefined;
   let latestFailedModelRequestId: string | undefined;
+  const timing = startDexterModelStep(!!streamRecoveryRequest);
   const recordModelNetworkStatus = (event: ModelNetworkStatusEvent): void => {
+    timing?.status(event);
     if (event.type === "model_request_started") {
       latestModelRequestId = event.requestId;
       return;
@@ -282,7 +285,7 @@ async function runModelBackedTurnStepImpl(
       tools: options.tools,
       toolSearchEnabled: options.toolSearch?.mode === "native",
       traceContext: modelTraceContext,
-    });
+    }).finally(timing?.finish);
     throwIfTurnAborted(state.turnAbortSignal);
   } catch (error) {
     let finalError = error;

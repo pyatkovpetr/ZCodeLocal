@@ -1184,10 +1184,12 @@ class NodeMcpAdapter implements McpPort {
         ...(trigger ? { trigger } : {}),
       });
       if (!revived) throw error;
+      const remaining = remainingMcpDeadlineMs(deadline, timeoutMessage);
+      if ("onRetry" in options && typeof options.onRetry === "function") options.onRetry();
       return await this.callToolOnClient(
         revived.client,
         request,
-        remainingMcpDeadlineMs(deadline, timeoutMessage),
+        remaining,
         options.signal,
         options.onProgress,
       );

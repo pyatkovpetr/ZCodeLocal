@@ -3,6 +3,7 @@ import {
   beginLocalTurnPreparation,
   type LocalTtftDetail,
 } from "@zcode/contracts";
+import { withDexterTurn } from "../../telemetry/runtime-telemetry.js";
 import { runtimeInputMetadata } from "../../agent/runtime-input-presentation.js";
 import {
   buildLifecycleHookContextEntry,
@@ -1163,7 +1164,7 @@ export async function executeTurnCommand(
       },
     );
 
-  return turnTelemetry.run(execute).finally(async () => {
+  return withDexterTurn(turnStartedAtMs, () => turnTelemetry.run(execute)).finally(async () => {
     disposeProjectMemoryRecallPrefetch(this);
     if (targetRunHeartbeat) {
       clearInterval(targetRunHeartbeat);

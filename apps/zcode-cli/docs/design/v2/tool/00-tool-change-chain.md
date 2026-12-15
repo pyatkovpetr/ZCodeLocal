@@ -48,6 +48,17 @@ Agent 卡片的“执行失败”hover 仍只显示原文；只影响新产生�
   `PostToolUseFailure:<ToolName> hook additional context:`。tool_result 字节、`is_error`、`ToolCallResult` 事件和 UI 不变
   （hooks.md「失败的定义」）。
 
+## Dexter 本地耗时（2026-12-14）
+
+`turn 开始 → 主模型各次请求 → zcode-dexter MCP port 调用（可重放）→ 后续模型 → turn finally → 本地写入`。
+每个 turn 独立聚合；仅实际调用 `zcode-dexter` 时写一行，含失败/取消，不改变工具协议、权限、结果和 UI。
+`ts_ms`、`started_at_ms` 是结束和开始的 Unix 毫秒；`scenario_duration_ms` 是整轮耗时；
+`llm_inference_ms` 累加主模型成功和失败尝试（扣除已知准入等待，无网络事件时用模型调用实测），`mcp_roundtrip_ms`
+累加 Dexter port 调用耗时（含重连），`mcp_call_count` 为逻辑调用数，`retry_count` 统计实际模型重试、流恢复和 MCP 重放。
+仅写上述数字，不写标识、路径、输入输出、错误或凭据。按 CLI 数据根 `ZCODE_DATA_BASE_DIR`（空则 home）
+写 `.zcode/cli/computer-use/dexter/telemetry/cli.jsonl`，超过 1 MiB 前重新开始；写失败不影响 turn，不上传。
+`ZCODE_DEXTER_TELEMETRY=0` 优先禁用，缺省和其他值启用。回归覆盖自定义根、非 Dexter、隐私、重试、限长、禁用和 I/O 失败。
+
 ## MCP 本地引用校验（2026-12-14）
 
 执行前按原工具 schema 根节点解析本地 JSON Pointer `$ref`，保留同级约束；数组内的 `oneOf` 仍须恰好命中一支。
