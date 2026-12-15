@@ -48,6 +48,11 @@ Agent 卡片的“执行失败”hover 仍只显示原文；只影响新产生�
   `PostToolUseFailure:<ToolName> hook additional context:`。tool_result 字节、`is_error`、`ToolCallResult` 事件和 UI 不变
   （hooks.md「失败的定义」）。
 
+## MCP 本地引用校验（2026-12-14）
+
+执行前按原工具 schema 根节点解析本地 JSON Pointer `$ref`，保留同级约束；数组内的 `oneOf` 仍须恰好命中一支。
+未解析的本地引用和同值循环不能当作空 schema；不加载外部引用，不改写 provider schema、权限或 MCP 参数。
+
 ## Skill 结果的工作流工具未激活提示（2026-11-21）
 
 只改 `Skill` 工具结果的模型可见文本，且只在一种情况下：会话的动态工作流 mode 为 onDemand、工具面尚未激活、

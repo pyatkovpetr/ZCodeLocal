@@ -365,3 +365,54 @@ describe("tool JSON schema validator", () => {
     ]);
   });
 });
+
+describe("MCP local schema references", () => {
+  const schema = {
+    $defs: {
+      key: {
+        type: "object",
+        required: ["tool", "keys"],
+        properties: { tool: { const: "key" }, keys: { type: "array", items: { type: "string" } } },
+      },
+      click: {
+        type: "object",
+        required: ["tool", "x"],
+        properties: { tool: { const: "click" }, x: { type: "integer" } },
+      },
+    },
+    properties: {
+      actions: {
+        type: "array",
+        items: { oneOf: [{ $ref: "#/$defs/key" }, { $ref: "#/$defs/click" }] },
+      },
+    },
+  };
+  it("selects a single Dexter action for every array item", () => {
+    const actions = [
+      { tool: "key", keys: ["cmd", "space"] },
+      { tool: "click", x: 5 },
+    ];
+    expect(validateJsonSchemaValue({ actions }, schema).errors).toEqual([]);
+    for (const action of [{ tool: "key" }, { tool: "unknown" }, { tool: "click", x: false }]) {
+      expect(validateJsonSchemaValue({ actions: [action] }, schema).valid).toBe(false);
+    }
+  });
+  it("checks escaped pointers and sibling constraints", () => {
+    const ref = {
+      definitions: { "a/b~": { type: "integer" } },
+      $ref: "#/definitions/a~1b~0",
+      minimum: 1,
+    };
+    expect(validateJsonSchemaValue(2, ref).valid).toBe(true);
+    expect(validateJsonSchemaValue(0, ref).valid).toBe(false);
+    expect(validateJsonSchemaValue("2", ref).valid).toBe(false);
+  });
+  it("rejects missing and same-value cyclic references but permits nested values", () => {
+    for (const $ref of ["#", "#/$defs/missing", "#/constructor"]) {
+      expect(validateJsonSchemaValue({}, { $ref }).valid).toBe(false);
+    }
+    const tree = { type: "object", properties: { next: { $ref: "#" } } };
+    expect(validateJsonSchemaValue({ next: { next: {} } }, tree).valid).toBe(true);
+    expect(validateJsonSchemaValue({ next: { next: 1 } }, tree).valid).toBe(false);
+  });
+});

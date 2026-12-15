@@ -25,7 +25,13 @@ interface JsonSchemaValidationResult {
   issues: ToolInputValidationIssue[];
 }
 
+interface ValidationContext {
+  root: JsonSchema;
+  active: Map<JsonSchema, Set<unknown>>;
+}
+
 interface ValidationCollector {
+  context: ValidationContext;
   errors: string[];
   issues: ToolInputValidationIssue[];
 }
@@ -39,6 +45,7 @@ export function validateJsonSchemaValue(
   }
 
   const collector: ValidationCollector = {
+    context: { root: schema, active: new Map() },
     errors: [],
     issues: [],
   };
@@ -50,6 +57,18 @@ export function validateJsonSchemaValue(
   };
 }
 
+function resolveLocalReference(root: JsonSchema, ref: string): JsonSchema | undefined {
+  if (ref === "#") return root;
+  if (!ref.startsWith("#/")) return undefined;
+  let node: unknown = root;
+  for (const token of ref.slice(2).split("/")) {
+    const key = token.replaceAll("~1", "/").replaceAll("~0", "~");
+    if ((!isRecord(node) && !Array.isArray(node)) || !Object.hasOwn(node, key)) return undefined;
+    node = (node as JsonSchema)[key];
+  }
+  return isRecord(node) ? node : undefined;
+}
+
 function validateNode(
   value: unknown,
   schema: Record<string, unknown>,
@@ -57,6 +76,24 @@ function validateNode(
   issuePath: ToolInputValidationPath,
   collector: ValidationCollector,
 ): void {
+  // Dexter 的 oneOf 分支仅包含 $ref。忽略引用会让所有分支同时命中；子分支必须共享原始根节点。
+  if (typeof schema.$ref === "string" && schema.$ref.startsWith("#")) {
+    const { root, active } = collector.context;
+    const target = resolveLocalReference(root, schema.$ref);
+    const values = target && active.get(target);
+    if (!target || values?.has(value)) {
+      collector.errors.push(`${displayPath} has an unresolved or cyclic reference: ${schema.$ref}`);
+      collector.issues.push(createInvalidTypeIssue(value, "valid schema reference", issuePath));
+      return;
+    }
+    const visited = values ?? new Set<unknown>();
+    active.set(target, visited);
+    visited.add(value);
+    validateNode(value, target, displayPath, issuePath, collector);
+    visited.delete(value);
+    if (!visited.size) active.delete(target);
+  }
+
   // anyOf 至少匹配一个分支，oneOf 恰好匹配一个分支，不满足时都报 invalid_union；两者是独立约束，同一节点都写时
   // 各查一次，同一节点的其他关键字也照常检查。
   // 修复原因：校验器原来只认 oneOf，工具契约的 union 与 nullable 改成 anyOf 后，hook / 权限改写后的输入与只靠
@@ -132,6 +169,7 @@ function validateUnion(
   if (!branches) return;
   const candidates = branches.map((candidate) => {
     const candidateCollector: ValidationCollector = {
+      context: collector.context,
       errors: [],
       issues: [],
     };
@@ -177,10 +215,11 @@ function validateObject(
         // 参数 fallback 会原样序列化 issues；必须像 schema parser 一样按
         // properties 顺序生成，不能把所有 required 问题提前到已有字段的约束问题之前。
         collector.issues.push(
-          ...createMissingPropertyIssues(isRecord(propertySchema) ? propertySchema : undefined, [
-            ...issuePath,
-            key,
-          ]),
+          ...createMissingPropertyIssues(
+            collector.context,
+            isRecord(propertySchema) ? propertySchema : undefined,
+            [...issuePath, key],
+          ),
         );
       }
       continue;
@@ -288,11 +327,13 @@ function validateNumber(
 }
 
 function createMissingPropertyIssues(
+  context: ValidationContext,
   propertySchema: Record<string, unknown> | undefined,
   path: ToolInputValidationPath,
 ): ToolInputValidationIssue[] {
   if (propertySchema) {
     const collector: ValidationCollector = {
+      context,
       errors: [],
       issues: [],
     };
