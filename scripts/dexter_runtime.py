@@ -8,6 +8,14 @@ import argparse
 import asyncio
 import contextlib
 import hashlib
+import importlib.util
+import math
+import queue
+import threading
+import http.client
+from email.utils import parsedate_to_datetime
+import random
+import re
 import io
 import json
 import os
@@ -79,20 +87,262 @@ def digest(path):
     return h.hexdigest()
 
 
-def download(url, target, expected):
-    target.parent.mkdir(parents=True, exist_ok=True)
-    partial = target.with_name(target.name + ".partial")
+class DownloadError(RuntimeError):
+    CODES = frozenset(("network", "timeout", "http", "checksum", "disk", "cancelled", "exhausted"))
+
+    def __init__(self, code, artifact=None, httpStatus=None):
+        if code not in self.CODES:
+            raise ValueError("Invalid download error code")
+        self.code, self.artifact, self.httpStatus = code, artifact, httpStatus
+        super().__init__("Download " + code + (": " + artifact if artifact else ""))
+
+
+def safe_download_path(path, directory=False):
+    # 中文：缓存跨候选版本持久化；逐级拒绝符号链接，不能 resolve 后丢失链接证据。
+    path = Path(path).absolute()
+    for component in reversed((path, *path.parents)):
+        if component.is_symlink():
+            raise DownloadError("disk")
+    if path.exists() and not (path.is_dir() if directory else path.is_file()):
+        raise DownloadError("disk")
+    return path
+
+
+class HTTPSRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.startswith("https://"):
+            raise DownloadError("http")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def cleanup_downloads(cache, pinned):
+    """Bounded obsolete-only maintenance; never follow links or touch pinned entries."""
+    if not cache.exists():
+        return
+    safe_download_path(cache, directory=True)
+    removed = 0
+    with os.scandir(cache) as entries:
+        for index, entry in enumerate(entries):
+            if index >= 256 or removed >= 16:
+                break
+            if entry.name in pinned or not re.fullmatch(r"[a-f0-9]{64}", entry.name) or not entry.is_dir(follow_symlinks=False):
+                continue
+            info = entry.stat(follow_symlinks=False)
+            if time.time() - info.st_mtime < 7 * 86400:
+                continue
+            directory = Path(entry.path)
+            children = list(directory.iterdir())
+            if len(children) > 3 or any(p.name not in ("data.part", "metadata.json", "verified") or p.is_symlink() or not p.is_file() for p in children):
+                continue
+            for child in children:
+                child.unlink()
+            directory.rmdir()
+            removed += 1
+
+
+def download(url, target, expected, *, cacheRoot=None, progress=None,
+             _transport=None, _sleep=time.sleep, _random=random.random, _deadline=7200):
+    """Six original-URL requests, persistent digest-keyed bytes, verified atomic delivery.
+
+    Main serializes installers. Private injectable transport/clock edges are test-only;
+    production always verifies HTTPS before requesting and before following redirects.
+    """
+    target = Path(target)
+    artifact = target.name
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", artifact) or ".." in artifact:
+        raise DownloadError("disk")
+    if not url.startswith("https://") or not re.fullmatch(r"[a-f0-9]{64}", expected):
+        raise DownloadError("http", artifact)
+    transport = _transport or urllib.request.build_opener(HTTPSRedirect()).open
+    notify = progress or (lambda event: emit("progress", **event))
+    start = time.monotonic()
+    total, etag, offset = None, None, 0
+    attempt, checksums, refreshed = 1, 0, False
+    http_status = None
+    last_event, last_bytes = 0.0, -1
+
+    def event(mode, delay=0):
+        nonlocal last_event, last_bytes
+        now = time.monotonic()
+        if mode in ("download", "resume") and offset != 0 and offset != total and last_bytes >= 0 and offset - last_bytes < 8 * 1024 * 1024 and now - last_event < 0.5:
+            return
+        last_event, last_bytes = now, offset
+        notify(dict(stage="download", message="Downloading pinned " + artifact,
+                    download=dict(artifact=artifact, downloadedBytes=offset, totalBytes=total,
+                                  attempt=attempt, maxAttempts=6, retryAfterMs=round(delay * 1000), mode=mode)))
+
+    def remaining():
+        value = _deadline - (time.monotonic() - start)
+        if value <= 0:
+            raise DownloadError("timeout", artifact)
+        return value
+
     try:
-        request = urllib.request.Request(url, headers={"User-Agent": "ZCode-Dexter/1"})
-        with urllib.request.urlopen(request, timeout=60) as response, partial.open("wb") as out:
-            if not response.url.startswith("https://"):
-                raise RuntimeError("Refusing non-HTTPS download redirect")
-            shutil.copyfileobj(response, out, 1024 * 1024)
-        if digest(partial) != expected:
-            raise RuntimeError("Download checksum mismatch: " + target.name)
-        os.replace(partial, target)
-    finally:
-        partial.unlink(missing_ok=True)
+        safe_download_path(target)
+        safe_download_path(target.parent, directory=True).mkdir(parents=True, exist_ok=True)
+        cache = safe_download_path(cacheRoot or target.parent / "cache" / "downloads", directory=True)
+        cache.mkdir(parents=True, exist_ok=True, mode=0o700)
+        entry = safe_download_path(cache / expected, directory=True)
+        entry.mkdir(exist_ok=True, mode=0o700)
+        part, meta, verified = [safe_download_path(entry / name) for name in ("data.part", "metadata.json", "verified")]
+
+        def save():
+            atomic_json(meta, dict(sha256=expected, artifact=artifact, etag=etag,
+                                  totalBytes=total, downloadedBytes=offset))
+
+        def reset():
+            nonlocal offset, total, etag
+            part.unlink(missing_ok=True)
+            meta.unlink(missing_ok=True)
+            offset, total, etag = 0, None, None
+
+        def deliver():
+            # 中文：先在目标目录复制并校验，避免跨文件系统 replace 失败或破坏已有安装。
+            temporary = target.with_name("." + target.name + "." + uuid.uuid4().hex + ".tmp")
+            try:
+                with verified.open("rb") as source, temporary.open("xb") as out:
+                    shutil.copyfileobj(source, out, 1024 * 1024)
+                    out.flush()
+                    os.fsync(out.fileno())
+                if digest(temporary) != expected:
+                    raise DownloadError("checksum", artifact)
+                safe_download_path(target)
+                os.replace(temporary, target)
+            finally:
+                temporary.unlink(missing_ok=True)
+
+        if verified.exists():
+            if digest(verified) == expected:
+                offset = total = verified.stat().st_size
+                event("reuse")
+                deliver()
+                return
+            verified.unlink()
+        if part.exists() and meta.exists():
+            try:
+                if meta.stat().st_size > 16384:
+                    raise ValueError()
+                data = json.loads(meta.read_text())
+                total, etag = data["totalBytes"], data.get("etag")
+                offset = part.stat().st_size
+                if data["sha256"] != expected or data["artifact"] != artifact or not (
+                    total is None or type(total) is int and offset <= total <= 9007199254740991
+                ) or etag is not None and not re.fullmatch(r'"[\x21\x23-\x7e]*"', etag):
+                    raise ValueError()
+            except (ValueError, KeyError, TypeError):
+                reset()
+        else:
+            reset()
+        for attempt in range(1, 7):
+            remaining()
+            headers = {"User-Agent": "ZCode-Dexter/1", "Accept-Encoding": "identity"}
+            if offset:
+                headers["Range"] = "bytes=%s-" % offset
+                if etag:
+                    headers["If-Range"] = etag
+            event("resume" if offset else "download")
+            delay = min(30, 2 ** (attempt - 1) * (0.5 + _random()))
+            try:
+                with transport(urllib.request.Request(url, headers=headers), timeout=min(60, remaining())) as response:
+                    if _transport is None and not response.url.startswith("https://"):
+                        raise DownloadError("http", artifact)
+                    status = response.status
+                    new_etag = response.headers.get("ETag")
+                    new_etag = new_etag if new_etag and re.fullmatch(r'"[\x21\x23-\x7e]*"', new_etag) else None
+                    length = response.headers.get("Content-Length")
+                    length = int(length) if length is not None and re.fullmatch(r"[0-9]+", length) else None
+                    invalid = response.headers.get("Content-Encoding", "identity").lower() != "identity"
+                    if status == 206:
+                        match = re.fullmatch(r"bytes ([0-9]+)-([0-9]+)/([0-9]+)", response.headers.get("Content-Range", ""))
+                        bounds = tuple(map(int, match.groups())) if match else (0, 0, 0)
+                        begin, end, size = bounds
+                        invalid |= not (begin == offset and end == size - 1 and 0 <= begin <= end < 9007199254740991)
+                        invalid |= length is not None and length != end - begin + 1
+                        invalid |= total is not None and total != size
+                        invalid |= etag is not None and new_etag != etag
+                        if not invalid:
+                            total = size
+                    elif status == 200:
+                        reset()
+                        total = length
+                        invalid |= length is not None and length > 9007199254740991
+                    else:
+                        raise DownloadError("http", artifact, status)
+                    if invalid:
+                        reset()
+                        raise urllib.error.URLError("invalid response framing")
+                    etag = new_etag
+                    save()
+                    event("resume" if offset else "download")
+                    with part.open("ab") as out:
+                        while True:
+                            remaining()
+                            incomplete = False
+                            try:
+                                chunk = response.read(1024 * 1024)
+                            except http.client.IncompleteRead as error:
+                                # 中文：IncompleteRead.partial 是已接收数据，丢弃它会让恢复重复下载。
+                                chunk, incomplete = error.partial, True
+                            if total is not None and offset + len(chunk) > total or offset + len(chunk) > 9007199254740991:
+                                out.close()
+                                reset()
+                                raise urllib.error.URLError("oversize response")
+                            if chunk:
+                                out.write(chunk)
+                                out.flush()
+                                offset += len(chunk)
+                                event("resume" if headers.get("Range") and status == 206 else "download")
+                            if incomplete:
+                                raise urllib.error.URLError("incomplete response")
+                            if not chunk:
+                                break
+                        out.flush()
+                        os.fsync(out.fileno())
+                    if total is not None and offset != total:
+                        raise urllib.error.URLError("truncated response")
+                if digest(part) != expected:
+                    reset()
+                    checksums += 1
+                    if checksums >= 2:
+                        raise DownloadError("checksum", artifact)
+                    raise urllib.error.URLError("retry checksum")
+                os.replace(part, verified)
+                meta.unlink(missing_ok=True)
+                deliver()
+                return
+            except urllib.error.HTTPError as error:
+                http_status = error.code
+                redirected_403 = error.code == 403 and error.url != url and not refreshed
+                if error.code == 416:
+                    if part.exists() and digest(part) == expected:
+                        os.replace(part, verified)
+                        meta.unlink(missing_ok=True)
+                        deliver()
+                        return
+                    reset()
+                elif redirected_403:
+                    refreshed = True
+                elif error.code not in (408, 429) and not 500 <= error.code <= 599:
+                    error.close()
+                    raise DownloadError("http", artifact, error.code) from None
+                retry_after = error.headers.get("Retry-After", "")
+                try:
+                    seconds = float(retry_after) if retry_after.isdigit() else parsedate_to_datetime(retry_after).timestamp() - time.time()
+                    delay = max(delay, min(60, max(0, seconds)))
+                except (ValueError, TypeError, OverflowError):
+                    pass
+                finally:
+                    error.close()
+            except (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError, socket.timeout):
+                pass
+            if attempt == 6:
+                raise DownloadError("exhausted", artifact, http_status)
+            if delay >= remaining():
+                raise DownloadError("timeout", artifact)
+            event("wait", delay)
+            _sleep(delay)
+    except OSError:
+        raise DownloadError("disk", artifact) from None
 
 
 def extract(archive, destination):
@@ -185,17 +435,22 @@ def install(root, model_cache=None):
         previous = load_manifest(root)
         try:
             verify(root, previous)
-            if digest(managed_path(root, previous["scriptPath"])) != digest(Path(__file__).resolve()):
+            installed = managed_path(root, previous["scriptPath"])
+            hooks = installed.with_name("dexter_metrics.py")
+            if (digest(installed) != digest(Path(__file__).resolve()) or not hooks.is_file()
+                    or digest(hooks) != digest(Path(__file__).with_name(hooks.name))):
                 raise RuntimeError("Managed installer version changed; repair required")
             progress("reuse", "Verified current pinned installation")
             return dict(manifest=previous, reused=True)
         except RuntimeError:
             progress("repair", "Preparing independent replacement; previous version retained")
+    cache = root / "cache" / "downloads"
+    cleanup_downloads(cache, {UV_HASH, PYTHON_HASH, SOURCE_HASH, *MODEL_HASHES.values()})
     with tempfile.TemporaryDirectory(prefix=".staging-", dir=root) as staging:
         stage = Path(staging)
         for name, url, checksum in (("uv", UV_URL, UV_HASH), ("python", PYTHON_URL, PYTHON_HASH), ("source", SOURCE_URL, SOURCE_HASH)):
             progress(name, "Downloading and verifying pinned " + name)
-            download(url, stage / (name + ".tar.gz"), checksum)
+            download(url, stage / (name + ".tar.gz"), checksum, cacheRoot=cache)
             extract(stage / (name + ".tar.gz"), stage / name)
         version_id = SOURCE_REVISION[:12] + "-" + uuid.uuid4().hex[:12]
         version = root / "versions" / version_id
@@ -206,12 +461,13 @@ def install(root, model_cache=None):
         shutil.move(str(stage / "source" / ("dexter-" + SOURCE_REVISION)), candidate / "source")
         (candidate / "bin").mkdir()
         shutil.copy2(stage / "uv" / "uv-aarch64-apple-darwin" / "uv", candidate / "bin" / "uv")
-        shutil.copy2(Path(__file__).resolve(), candidate / "dexter_runtime.py")
+        for script in ("dexter_runtime.py", "dexter_metrics.py"):
+            shutil.copy2(Path(__file__).resolve().with_name(script), candidate / script)
         # 中文：venv 含绝对路径；先放在最终候选路径构建，只有 manifest 原子提交后才成为当前版本。
         os.replace(candidate, version)
         committed = False
         try:
-            env = dict(os.environ, UV_PYTHON_DOWNLOADS="never", UV_NO_CONFIG="1", UV_CACHE_DIR=str(root / "cache"), PYTHONNOUSERSITE="1")
+            env = dict(os.environ, UV_PYTHON_DOWNLOADS="never", UV_NO_CONFIG="1", UV_CACHE_DIR=str(root / "cache"), UV_HTTP_RETRIES="5", UV_HTTP_TIMEOUT="60", PYTHONNOUSERSITE="1")
             for variable in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT"):
                 env.pop(variable, None)
             python = version / "python" / "bin" / "python3.13"
@@ -235,7 +491,7 @@ def install(root, model_cache=None):
                     if digest(model / relative) != checksum:
                         raise RuntimeError("Cached model changed while copying")
                 else:
-                    download(MODEL_BASE + relative, model / relative, checksum)
+                    download(MODEL_BASE + relative, model / relative, checksum, cacheRoot=cache)
             key_path = root / "server.key"
             if not key_path.exists():
                 with key_path.open("x") as key:
@@ -251,7 +507,7 @@ def install(root, model_cache=None):
                             pythonVersion=PYTHON_VERSION, uvVersion=UV_VERSION, versionPath=relative,
                             launchPath=relative + "/bin/dexter-server", mcpPath=relative + "/bin/dexter-mcp",
                             pythonPath=relative + "/source/server/.venv/bin/python", scriptPath=relative + "/dexter_runtime.py")
-            inventory = [version / "dexter_runtime.py", version / "build-requirements.txt", python, version / "bin" / "uv", *[version / "bin" / n for n in ("dexter-server", "dexter-mcp")]]
+            inventory = [version / "dexter_runtime.py", version / "dexter_metrics.py", version / "build-requirements.txt", python, version / "bin" / "uv", *[version / "bin" / n for n in ("dexter-server", "dexter-mcp")]]
             inventory += [p for p in source.rglob("*") if p.is_file() and ".venv" not in p.parts]
             inventory += [model / relative for relative in MODEL_HASHES]
             manifest["integrity"] = {p.relative_to(version).as_posix(): digest(p) for p in inventory}
@@ -338,6 +594,111 @@ def check_port_available(host="127.0.0.1", port=8765):
         check.bind((host, port))
 
 
+class MetricWriter:
+    LIMIT = 4 * 1024 * 1024
+    FIELDS = frozenset(("dexter_inference_ms", "screen_capture_ms", "image_encode_ms",
+                        "image_bytes", "action_execution_ms", "queue_wait_ms", "ocr_ms"))
+
+    def __init__(self, root, role):
+        self.path = root / "telemetry" / (role + ".jsonl")
+        self.pending = queue.Queue(maxsize=2048)
+        self.thread = threading.Thread(target=self._write, daemon=True, name="dexter-metrics")
+
+    def __enter__(self):
+        self.thread.start()
+        return self.record
+
+    def __exit__(self, *_):
+        with contextlib.suppress(queue.Full):
+            self.pending.put(None, timeout=0.1)
+        self.thread.join(timeout=0.5)
+
+    def record(self, name, value):
+        if name not in self.FIELDS or type(value) not in (int, float) or not 0 <= value < math.inf:
+            return
+        with contextlib.suppress(queue.Full):
+            self.pending.put_nowait((time.time_ns() // 1_000_000, name, round(value, 3)))
+
+    def _write(self):
+        # 多个 CLI 进程可共享同一个 MCP 日志；文件锁仅由写线程持有，不阻塞控制队列。
+        import fcntl
+        while True:
+            sample = self.pending.get()
+            if sample is None:
+                return
+            timestamp, name, value = sample
+            data = (json.dumps({"ts_ms": timestamp, name: value}) + "\n").encode()
+            try:
+                self.path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+                flags = os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW
+                with os.fdopen(os.open(self.path.with_suffix(".lock"), flags, 0o600), "wb") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    if self.path.exists() and self.path.stat().st_size + len(data) > self.LIMIT:
+                        self.path.replace(self.path.with_suffix(".jsonl.1"))
+                    with os.fdopen(os.open(self.path, flags | os.O_APPEND, 0o600), "ab") as out:
+                        out.write(data)
+            except OSError:
+                continue
+
+
+def metric_rows(directory, role):
+    for suffix in (".jsonl.1", ".jsonl"):
+        path = directory / (role + suffix)
+        if not path.is_file() or path.is_symlink():
+            continue
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue  # Concurrent append may not have finished yet.
+                if isinstance(row, dict) and type(row.get("ts_ms")) is int:
+                    yield row
+
+
+def latest_metrics(root):
+    from statistics import median
+    directory = root / "telemetry"
+    turns = (row for row in metric_rows(directory, "cli")
+             if type(row.get("started_at_ms")) is int and row["started_at_ms"] <= row["ts_ms"])
+    last = max(turns, key=lambda row: row["ts_ms"], default=None)
+    if last is None:
+        return {"available": False}
+    keys = ("started_at_ms", "ts_ms", "scenario_duration_ms", "mcp_roundtrip_ms",
+            "llm_inference_ms", "retry_count", "mcp_call_count")
+    scenario = {k: last[k] for k in keys if type(last.get(k)) in (int, float) and 0 <= last[k] < math.inf}
+    samples = {key: [] for key in sorted(MetricWriter.FIELDS)}
+    for role in ("client", "server"):
+        for row in metric_rows(directory, role):
+            if last["started_at_ms"] <= row["ts_ms"] <= last["ts_ms"]:
+                for name, value in row.items():
+                    if name in samples and type(value) in (int, float) and 0 <= value < math.inf:
+                        samples[name].append(value)
+    summary = {}
+    for name, values in samples.items():
+        values.sort()
+        size = len(values)
+        summary[name] = dict(count=size, total=round(sum(values), 3), median=round(median(values), 3),
+                            p95=values[math.ceil(0.95 * size) - 1]) if size else None
+    return dict(available=True, scenario=scenario, samples=summary, alignment="time-window")
+
+
+@contextlib.contextmanager
+def instrumentation(root, role):
+    with contextlib.ExitStack() as stack:
+        if os.environ.get("ZCODE_DEXTER_TELEMETRY") != "0":
+            try:
+                path = Path(__file__).resolve().with_name("dexter_metrics.py")
+                spec = importlib.util.spec_from_file_location("dexter_metrics", path)
+                hooks = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(hooks)
+                install_hooks = hooks.install_server if role == "server" else hooks.install_client
+                install_hooks(stack.enter_context(MetricWriter(root, role)))
+            except Exception:
+                print("Dexter performance telemetry unavailable", file=sys.stderr)
+        yield
+
+
 async def serve(root, version):
     if not supported():
         raise RuntimeError("Managed Dexter requires macOS Apple Silicon")
@@ -346,7 +707,7 @@ async def serve(root, version):
     check_port_available()
     gpu_workaround()
     os.environ["HF_HUB_OFFLINE"] = "1"
-    from dexter_server.server import load_runner, SessionServer, stop_on_signals
+    from dexter_server.server import load_runner
     from dexter_server.runner import Fire
     progress("load", "Loading pinned MLX model")
     start = time.monotonic()
@@ -355,25 +716,31 @@ async def serve(root, version):
         image = synthetic_jpeg()
         progress("warm", "Warming on generated synthetic image")
         await asyncio.wait_for(runner.fire(Fire([image] * 2, [[.5, .5, 0., 0., 0.]] * 60, [i / 30 for i in range(60)], 0., "Click Save")), 180)
-        server = SessionServer(runner, key)
-        stop_on_signals(asyncio.get_running_loop(), server.stop)
-        opened = asyncio.Event()
-        task = asyncio.create_task(server.run("127.0.0.1", 8765, opened.set))
-        wait = asyncio.create_task(opened.wait())
-        try:
-            await asyncio.wait((task, wait), return_when=asyncio.FIRST_COMPLETED)
-            if task.done():
-                await task
-                raise RuntimeError("Server stopped before readiness")
-            await asyncio.wait_for(handshake(key), 30)
-            emit("ready", version=1, coldStartupMs=round((time.monotonic() - start) * 1000), host="127.0.0.1", port=8765)
-            await task
-        finally:
-            wait.cancel()
-            server.stop()
-            await task
+        with instrumentation(root, "server"):
+            await serve_ready(runner, key, start)
     finally:
         runner.executor.shutdown(wait=True, cancel_futures=True)
+
+
+async def serve_ready(runner, key, start):
+    from dexter_server.server import SessionServer, stop_on_signals
+    server = SessionServer(runner, key)
+    stop_on_signals(asyncio.get_running_loop(), server.stop)
+    opened = asyncio.Event()
+    task = asyncio.create_task(server.run("127.0.0.1", 8765, opened.set))
+    wait = asyncio.create_task(opened.wait())
+    try:
+        await asyncio.wait((task, wait), return_when=asyncio.FIRST_COMPLETED)
+        if task.done():
+            await task
+            raise RuntimeError("Server stopped before readiness")
+        await asyncio.wait_for(handshake(key), 30)
+        emit("ready", version=1, coldStartupMs=round((time.monotonic() - start) * 1000), host="127.0.0.1", port=8765)
+        await task
+    finally:
+        wait.cancel()
+        server.stop()
+        await task
 
 
 async def validate_candidate(root, version):
@@ -401,9 +768,40 @@ def mcp_environment(root):
     return env
 
 
+class ManagedPermissionGuide:
+    def __init__(self, permissions, find_app=None):
+        self.permissions = permissions
+
+    async def run(self, ask):
+        # 上游会重复弹出确认框；旧签名的授权无法靠反复确认修复。每次新会话只读检查一次。
+        missing = await asyncio.to_thread(self.permissions.missing)
+        if missing:
+            names = ", ".join(permission.value for permission in missing)
+            raise PermissionError(
+                f"Dexter: macOS denied {names}. Check the current ZCodeLocal.app in "
+                "System Settings > Privacy & Security, then reconnect Dexter. No settings were opened."
+            )
+
+
+def mcp_command(version):
+    python = version / "source" / ".venv" / "bin" / "python"
+    return [str(python), "-I", str(version / "dexter_runtime.py"), "--managed-mcp"]
+
+
+def managed_mcp():
+    # 仅在隔离的 MCP 子进程替换交互向导，保留原始权限探测和输入前的信任检查。
+    from dexter_mcp import server
+    from dexter_mcp.__main__ import main as start
+    if not hasattr(server, "PermissionGuide"):
+        raise RuntimeError("Unsupported Dexter permission guide")
+    server.PermissionGuide = ManagedPermissionGuide
+    with instrumentation(Path.cwd(), "client"):
+        start()
+
+
 async def mcp_catalog(root, version):
     """Only initialize/catalog requests; never invoke any action or permission tool."""
-    process = await asyncio.create_subprocess_exec(str(version / "source" / ".venv" / "bin" / "python"), "-I", "-m", "dexter_mcp", cwd=root, env=mcp_environment(root), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=1024 * 1024)
+    process = await asyncio.create_subprocess_exec(*mcp_command(version), cwd=root, env=mcp_environment(root), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=1024 * 1024)
     async def request(value, wanted=None):
         process.stdin.write((json.dumps(value) + "\n").encode())
         await process.stdin.drain()
@@ -468,12 +866,14 @@ def main(argv=None):
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--model-cache", type=Path, help="Optional existing model directory; every copied file is SHA-256 verified")
     parser.add_argument("--version-path", type=Path, help=argparse.SUPPRESS)
-    parser.add_argument("action", choices=("install", "serve", "probe", "status", "mcp", "validate-candidate"))
+    parser.add_argument("action", choices=("metrics", "install", "serve", "probe", "status", "mcp", "validate-candidate"))
     args = parser.parse_args(argv)
     root = args.root.expanduser().absolute()
     os.umask(0o077)
     try:
-        if args.action == "install":
+        if args.action == "metrics":
+            result = latest_metrics(root)
+        elif args.action == "install":
             # 中文：SIGTERM 触发 finally 清理候选版本；同组子进程由 Main 一并取消。
             def cancelled(*_):
                 raise KeyboardInterrupt()
@@ -494,7 +894,8 @@ def main(argv=None):
         elif args.action == "mcp":
             version = managed_path(root, str(args.version_path.relative_to(root)))
             os.chdir(root)
-            os.execve(str(version / "source" / ".venv" / "bin" / "python"), [str(version / "source" / ".venv" / "bin" / "python"), "-I", "-m", "dexter_mcp"], mcp_environment(root))
+            command = mcp_command(version)
+            os.execve(command[0], command, mcp_environment(root))
         else:
             manifest = load_manifest(root)
             if args.action == "serve":
@@ -507,8 +908,16 @@ def main(argv=None):
         emit("result", version=CONTRACT_VERSION, action=args.action, ok=ok, **result)
         return 0 if ok else 1
     except KeyboardInterrupt:
-        emit("result", version=1, action=args.action, ok=False, cancelled=True)
+        emit("result", version=1, action=args.action, ok=False, cancelled=True, errorCode="cancelled")
         return 130
+    except DownloadError as error:
+        fields = dict(errorCode=error.code)
+        if error.artifact is not None:
+            fields["artifact"] = error.artifact
+        if error.httpStatus is not None:
+            fields["httpStatus"] = error.httpStatus
+        emit("result", version=1, action=args.action, ok=False, error=str(error), **fields)
+        return 1
     except Exception as error:
         # Avoid reflecting upstream messages/URLs that may contain credentials.
         message = str(error) if isinstance(error, RuntimeError) else type(error).__name__
@@ -517,4 +926,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--managed-mcp"]:
+        sys.exit(managed_mcp())
     sys.exit(main())

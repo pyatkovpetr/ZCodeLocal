@@ -1,6 +1,27 @@
 import { requestSecurityMessagesEnUS } from "@/request-security-edition/messages.js";
 /** English translations */
 const enUS: Record<string, string> = {
+  "settings.dexterRuntime.download.download": "Downloading",
+  "settings.dexterRuntime.download.resume": "Resuming download",
+  "settings.dexterRuntime.download.reuse": "Reusing verified download",
+  "settings.dexterRuntime.download.wait": "Waiting to retry",
+  "settings.dexterRuntime.download.bytes": "{downloaded} bytes",
+  "settings.dexterRuntime.download.total": "{downloaded} / {total} bytes",
+  "settings.dexterRuntime.download.attempt": "Attempt {attempt} of {max}",
+  "settings.dexterRuntime.download.delay": "Retry in {seconds} s",
+  "settings.dexterRuntime.error.network":
+    "Network interrupted. Check your connection and retry; partial downloads are retained.",
+  "settings.dexterRuntime.error.timeout": "Download timed out. Retry to resume saved progress.",
+  "settings.dexterRuntime.error.http": "Download server refused the request. Retry later.",
+  "settings.dexterRuntime.error.checksum":
+    "Integrity verification failed. Retry to download a verified copy.",
+  "settings.dexterRuntime.error.disk":
+    "Unable to store download. Check disk space and access permissions.",
+  "settings.dexterRuntime.error.cancelled":
+    "Operation cancelled. Saved partial downloads can resume on the next install or repair.",
+  "settings.dexterRuntime.error.exhausted":
+    "Download retry budget exhausted. Check your connection, then install or repair again to resume.",
+  "settings.dexterRuntime.error.failed": "Operation failed. Retry or repair the managed runtime.",
   "settings.dexterRuntime.title": "Managed Dexter runtime",
   "settings.dexterRuntime.description":
     "Install the local MLX runtime on macOS Apple Silicon. GitHub and Hugging Face downloads require disk space; native confirmation is required before installation.",

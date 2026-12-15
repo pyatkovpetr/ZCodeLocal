@@ -6,6 +6,9 @@ import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from "el
 import { PlatformChannels } from "@zcode/shared";
 import {
   DexterRuntimeCommandSchema,
+  DexterRuntimeDownloadSchema,
+  DexterRuntimeFailureSchema,
+  type DexterRuntimeErrorCode,
   DexterRuntimeCheckSchema,
   DexterRuntimeStateSchema,
   type DexterRuntimeState,
@@ -24,6 +27,14 @@ interface Operation {
   controller: AbortController;
 }
 type RecordValue = Record<string, unknown>;
+class RuntimeFailure extends Error {
+  constructor(
+    readonly code: DexterRuntimeErrorCode | null,
+    readonly httpStatus?: number,
+  ) {
+    super("Managed Dexter command failed; retry or repair the runtime");
+  }
+}
 let disposeOwner: (() => Promise<void>) | undefined;
 /** Await before the existing app.exit shutdown barrier; idempotent and bounded. */
 export async function disposeDexterRuntime(): Promise<void> {
@@ -47,6 +58,8 @@ export function registerDexterRuntime(
     stage: "idle",
     message: "",
     error: null,
+    errorCode: null,
+    download: null,
     autostart: false,
     root,
     path: null,
@@ -159,13 +172,16 @@ export function registerDexterRuntime(
           PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
           LANG: "en_US.UTF-8",
           PYTHONUNBUFFERED: "1",
+          ...(process.env.ZCODE_DEXTER_TELEMETRY === "0" ? { ZCODE_DEXTER_TELEMETRY: "0" } : {}),
         },
       });
       children.add(child);
       let buffer = "";
       let result: RecordValue | undefined;
       let settled = false;
-      const active = () => operation === op && !op.controller.signal.aborted && !closing;
+      let deadlineExceeded = false;
+      const active = () =>
+        operation === op && !op.controller.signal.aborted && !closing && !deadlineExceeded;
       const finish = (error?: Error, value: RecordValue = {}) => {
         if (settled) return;
         settled = true;
@@ -175,17 +191,17 @@ export function registerDexterRuntime(
         else accept(value);
       };
       const abort = () => {
-        void terminate(child).then(() => finish(new Error("Dexter operation cancelled")));
+        void terminate(child).then(() => finish(new RuntimeFailure("cancelled")));
       };
       const timer = setTimeout(() => {
-        void terminate(child).then(() =>
-          finish(new Error("Dexter operation exceeded its deadline")),
-        );
+        // close 可能先于 terminate.then；先标记截止，避免超时被误报为普通失败或成功。
+        deadlineExceeded = true;
+        void terminate(child).then(() => finish(new RuntimeFailure("timeout")));
       }, timeoutMs);
       op.controller.signal.addEventListener("abort", abort, { once: true });
       child.stderr?.resume(); // 原始第三方输出可能含敏感信息，禁止转发至 snapshot/log。
       child.stdout?.on("data", (chunk: Buffer) => {
-        if (!active()) return;
+        if (settled || !active()) return;
         buffer += chunk.toString("utf8");
         if (buffer.length > 65536) {
           void terminate(child);
@@ -202,13 +218,25 @@ export function registerDexterRuntime(
           } catch {
             continue;
           }
+          if (!value || typeof value !== "object" || Array.isArray(value)) continue;
           if (value.type === "progress") {
+            if (value.stage === "download") {
+              const download = DexterRuntimeDownloadSchema.safeParse(value.download);
+              // 下载是独立受校验投影；非法事件不能覆盖上一份有效状态。
+              if (download.success)
+                update({
+                  stage: "download",
+                  message: "",
+                  download: download.data,
+                });
+              continue;
+            }
             // 只映射阶段，不暴露脚本任意 message（包含 URL、key 或第三方错误的风险）。
             const stage =
               typeof value.stage === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(value.stage)
                 ? value.stage
                 : "working";
-            update({ stage, message: `Dexter: ${stage}` });
+            update({ stage, message: `Dexter: ${stage}`, download: null });
           } else if (
             value.type === "ready" &&
             serving &&
@@ -254,11 +282,18 @@ export function registerDexterRuntime(
             });
         }
         if (!settled) {
-          if (!active()) finish(new Error("Dexter operation cancelled"));
+          if (deadlineExceeded) finish(new RuntimeFailure("timeout"));
+          else if (!active()) finish(new RuntimeFailure("cancelled"));
           else if (code !== 0 || !result || result.ok !== true) {
             const checks = DexterRuntimeCheckSchema.array().safeParse(result?.checks);
             if (checks.success) update({ checks: checks.data });
-            finish(new Error("Managed Dexter command failed; repair the runtime and retry"));
+            const failure = DexterRuntimeFailureSchema.safeParse(result);
+            finish(
+              new RuntimeFailure(
+                failure.success ? failure.data.errorCode : null,
+                failure.success ? failure.data.httpStatus : undefined,
+              ),
+            );
           } else finish(undefined, result);
         }
       });
@@ -296,7 +331,13 @@ export function registerDexterRuntime(
     const windowScoped =
       command.action === "install" || command.action === "repair" || command.action === "test";
     if (windowScoped) window?.once("closed", cancelOnClose);
-    update({ operationId: op.id, error: null });
+    // 新操作必须清掉旧下载与错误；迟到子进程事件仍受 active/op 身份约束。
+    update({
+      operationId: op.id,
+      error: null,
+      errorCode: null,
+      download: null,
+    });
     try {
       if (command.action === "install" || command.action === "repair") {
         if (!window) throw new Error("Installation requires a native consent window");
@@ -387,18 +428,22 @@ export function registerDexterRuntime(
                 : "not-installed"
             : "error",
           stage: op.controller.signal.aborted ? "cancelled" : "failed",
+          errorCode: op.controller.signal.aborted
+            ? "cancelled"
+            : error instanceof RuntimeFailure
+              ? error.code
+              : null,
+          // 文件/第三方异常可能含原生 URL，不能把任意 Error.message 发给 renderer。
           error: op.controller.signal.aborted
             ? null
-            : error instanceof Error
-              ? error.message
-              : "Dexter operation failed",
+            : "Managed Dexter operation failed; retry or repair the runtime",
         });
-      if (!op.controller.signal.aborted) throw error;
+      if (!op.controller.signal.aborted) throw new Error("Managed Dexter operation failed");
     } finally {
       window?.removeListener("closed", cancelOnClose);
       if (operation === op) {
         operation = undefined;
-        update({ operationId: null });
+        update({ operationId: null, download: null });
       }
     }
   }

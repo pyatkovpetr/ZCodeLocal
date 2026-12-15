@@ -3,6 +3,12 @@ import asyncio
 import contextlib
 import importlib.util
 import io
+import hashlib
+import http.client
+import http.server
+import threading
+import urllib.error
+import urllib.request
 import json
 import os
 from pathlib import Path
@@ -19,11 +25,332 @@ runtime = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runtime)
 
 
+class PermissionGuideTests(unittest.IsolatedAsyncioTestCase):
+    async def test_missing_access_returns_once_without_forms_or_system_prompts(self):
+        from unittest.mock import Mock, AsyncMock
+        permission = Mock(value="Screen Recording")
+        permissions = Mock()
+        permissions.missing.side_effect = [[permission], [permission], []]
+        ask = AsyncMock()
+        guide = runtime.ManagedPermissionGuide(permissions)
+        for form in (ask, None):
+            with self.assertRaisesRegex(PermissionError, "Screen Recording"):
+                await guide.run(form)
+        await guide.run(ask)
+        self.assertEqual(permissions.missing.call_count, 3)
+        permissions.request.assert_not_called()
+        permissions.open_pane.assert_not_called()
+        ask.assert_not_awaited()
+
+    async def test_failed_probe_does_not_grant_access(self):
+        from unittest.mock import Mock
+        permissions = Mock()
+        permissions.missing.side_effect = RuntimeError("probe failed")
+        with self.assertRaisesRegex(RuntimeError, "probe failed"):
+            await runtime.ManagedPermissionGuide(permissions).run(None)
+
+
+class TelemetryTests(unittest.TestCase):
+    def test_last_turn_summary_ignores_other_turns_and_missing_stages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            logs = root / "telemetry"
+            logs.mkdir()
+            self.assertEqual(runtime.latest_metrics(root), {"available": False})
+            (logs / "cli.jsonl").write_text(json.dumps(dict(started_at_ms=10, ts_ms=20, retry_count=0, prompt="private")) + "\n{")
+            (logs / "client.jsonl.1").write_text('{"ts_ms":10,"image_bytes":20}\n')
+            (logs / "client.jsonl").write_text('{"ts_ms":19,"image_bytes":40}\n{"ts_ms":21,"image_bytes":200}\n')
+            report = runtime.latest_metrics(root)
+            self.assertEqual(report["scenario"]["retry_count"], 0)
+            self.assertEqual(report["samples"]["image_bytes"], dict(count=2, total=60, median=30, p95=40))
+            self.assertIsNone(report["samples"]["ocr_ms"])
+            self.assertNotIn("private", json.dumps(report))
+
+    def test_numeric_only_and_private(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with runtime.MetricWriter(root, "client") as write:
+                for invalid in ["private", -1, float("nan"), float("inf"), True]:
+                    write("image_bytes", invalid)
+                write("text", 3)
+                write("image_bytes", 1024)
+                write("queue_wait_ms", 0.125)
+            path = root / "telemetry/client.jsonl"
+            rows = [json.loads(line) for line in path.read_text().splitlines()]
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(set(rows[0]), {"ts_ms", "image_bytes"})
+            self.assertEqual(rows[1]["queue_wait_ms"], 0.125)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_rotation_and_io_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(runtime.MetricWriter, "LIMIT", 65):
+                with runtime.MetricWriter(root, "server") as write:
+                    for n in range(10):
+                        write("dexter_inference_ms", n)
+            path = root / "telemetry/server.jsonl"
+            self.assertEqual(json.loads(path.read_text())["dexter_inference_ms"], 9)
+            self.assertTrue(path.with_suffix(".jsonl.1").exists())
+            with runtime.MetricWriter(path, "client") as write:
+                write("image_bytes", 100)
+
+    def test_disabled_does_not_load_instrumentation(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, ZCODE_DEXTER_TELEMETRY="0"):
+            with runtime.instrumentation(Path(tmp), "client"):
+                pass
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+
+class DownloadTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.payload = b"pinned bytes" * 10000
+        self.sha = hashlib.sha256(self.payload).hexdigest()
+        self.target = self.root / "stage" / "model.bin"
+        self.cache = self.root / "cache" / "downloads"
+        self.requests = []
+        self.sent = 0
+        self.steps = []
+        owner = self
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            def log_message(self, *_):
+                pass
+            def do_GET(self):
+                owner.requests.append(dict(self.headers))
+                status, headers, body = owner.steps.pop(0)
+                self.send_response(status)
+                for key, value in headers.items():
+                    self.send_header(key, str(value))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                try:
+                    self.wfile.write(body)
+                    owner.sent += len(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                self.close_connection = True
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.close_server)
+        self.events = []
+        self.delays = []
+
+    def close_server(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+
+    def transport(self, request, timeout):
+        # Only this injected test transport routes pinned HTTPS to ephemeral localhost.
+        local = urllib.request.Request("http://127.0.0.1:%s/asset" % self.server.server_port,
+                                       headers=dict(request.header_items()))
+        return urllib.request.urlopen(local, timeout=timeout)
+
+    def fetch(self, **kwargs):
+        return runtime.download("https://example.test/pinned", self.target, self.sha,
+                                cacheRoot=self.cache, progress=self.events.append,
+                                _transport=self.transport, _sleep=self.delays.append,
+                                _random=lambda: 0.5, **kwargs)
+
+    def full(self, body=None, **headers):
+        body = self.payload if body is None else body
+        return (200, dict({"Content-Length": len(body), "ETag": '"v1"'}, **headers), body)
+
+    def seed(self, body, etag='"v1"'):
+        entry = self.cache / self.sha
+        entry.mkdir(parents=True)
+        (entry / "data.part").write_bytes(body)
+        (entry / "metadata.json").write_text(json.dumps(dict(sha256=self.sha, artifact="model.bin", etag=etag, totalBytes=len(self.payload), downloadedBytes=len(body))))
+        return entry
+
+    def test_disconnect_resume_and_reuse(self):
+        cut = 12000
+        self.steps = [(200, {"Content-Length": len(self.payload), "ETag": '"v1"'}, self.payload[:cut]),
+                      (206, {"Content-Length": len(self.payload)-cut, "Content-Range": "bytes %s-%s/%s" % (cut, len(self.payload)-1, len(self.payload)), "ETag": '"v1"'}, self.payload[cut:])]
+        self.fetch()
+        self.assertEqual(self.target.read_bytes(), self.payload)
+        self.assertEqual(self.requests[1]["Range"], "bytes=12000-")
+        self.assertEqual(self.requests[1]["If-Range"], '"v1"')
+        self.assertEqual(self.sent, len(self.payload))
+        self.target.unlink()
+        self.fetch()
+        self.assertEqual(len(self.requests), 2)
+        self.assertEqual(self.events[-1]["download"]["mode"], "reuse")
+
+    def test_persistent_resume_and_ignored_range(self):
+        self.seed(self.payload[:100])
+        self.steps = [self.full()]
+        self.fetch()
+        self.assertEqual(self.requests[0]["Range"], "bytes=100-")
+        self.assertEqual(self.target.read_bytes(), self.payload)
+
+    def test_bad_ranges_etag_encoding_and_oversize_never_append(self):
+        for headers in ({"Content-Range": "bytes 99-109999/110000"},
+                        {"Content-Range": "bytes 100-109998/110000"},
+                        {"Content-Range": "bytes 100-109999/110000", "ETag": '"changed"'},
+                        {"Content-Encoding": "gzip"},
+                        {"Content-Range": "bytes 100-109999/110000", "Content-Length": 110001}):
+            with self.subTest(headers=headers):
+                import shutil
+                shutil.rmtree(self.cache, ignore_errors=True)
+                self.seed(self.payload[:100])
+                self.steps = [(206, headers, b"bad"), self.full()]
+                self.fetch()
+                self.assertEqual(self.target.read_bytes(), self.payload)
+
+    def test_416_verifies_or_restarts(self):
+        self.seed(b"bad")
+        self.steps = [(416, {}, b""), self.full()]
+        self.fetch()
+        self.assertEqual(len(self.requests), 2)
+        self.assertNotIn("Range", self.requests[1])
+
+    def test_transient_retry_after_bounded_and_original_url(self):
+        self.steps = [(429, {"Retry-After": "99999"}, b""), (503, {}, b""), self.full()]
+        self.fetch()
+        self.assertEqual(self.delays[0], 60)
+        self.assertEqual(len(self.requests), 3)
+        self.assertTrue(all(x["Accept-Encoding"] == "identity" for x in self.requests))
+        self.assertLessEqual(self.delays[1], 30)
+
+    def test_404_is_terminal_and_safe(self):
+        self.steps = [(404, {}, b"secret signed URL")]
+        with self.assertRaises(runtime.DownloadError) as error:
+            self.fetch()
+        self.assertEqual(error.exception.code, "http")
+        self.assertEqual(error.exception.httpStatus, 404)
+        self.assertEqual(len(self.requests), 1)
+        self.assertNotIn("secret", str(error.exception))
+
+    def test_six_attempts_exhausted(self):
+        self.steps = [(503, {}, b"")] * 6
+        with self.assertRaises(runtime.DownloadError) as error:
+            self.fetch()
+        self.assertEqual(error.exception.code, "exhausted")
+        self.assertEqual(len(self.requests), 6)
+        self.assertEqual(len(self.delays), 5)
+
+    def test_checksum_only_one_full_retry_preserves_target(self):
+        self.target.parent.mkdir()
+        self.target.write_bytes(b"previous")
+        self.steps = [self.full(b"bad"), self.full(b"bad")]
+        with self.assertRaises(runtime.DownloadError) as error:
+            self.fetch()
+        self.assertEqual(error.exception.code, "checksum")
+        self.assertEqual(self.target.read_bytes(), b"previous")
+        self.assertEqual(len(self.requests), 2)
+        self.assertFalse((self.cache / self.sha / "data.part").exists())
+
+    def test_cancellation_backoff_preserves_part(self):
+        self.steps = [(200, {"Content-Length": len(self.payload), "ETag": '"v1"'}, self.payload[:10])]
+        def cancel(_):
+            raise KeyboardInterrupt()
+        with patch.object(self, "delays", unittest.mock.Mock(append=cancel)):
+            with self.assertRaises(KeyboardInterrupt):
+                self.fetch()
+        self.assertEqual((self.cache / self.sha / "data.part").read_bytes(), self.payload[:10])
+        self.assertEqual(len(self.requests), 1)
+
+    def test_symlink_cache_and_target_rejected(self):
+        other = self.root / "other"
+        other.mkdir()
+        self.cache.parent.mkdir()
+        self.cache.symlink_to(other, target_is_directory=True)
+        with self.assertRaises(runtime.DownloadError) as error:
+            self.fetch()
+        self.assertEqual(error.exception.code, "disk")
+        self.assertEqual(self.requests, [])
+
+    def test_unknown_total_and_protocol_fields(self):
+        self.steps = [(200, {}, self.payload)]
+        self.fetch()
+        for event in self.events:
+            self.assertEqual(set(event), {"stage", "message", "download"})
+            value = event["download"]
+            self.assertEqual(set(value), {"artifact", "downloadedBytes", "totalBytes", "attempt", "maxAttempts", "retryAfterMs", "mode"})
+            self.assertIsNone(value["totalBytes"])
+            self.assertLessEqual(value["downloadedBytes"], 9007199254740991)
+
+    def test_incomplete_read_partial_bytes_are_preserved(self):
+        class Incomplete(io.BytesIO):
+            status = 200
+            headers = {"Content-Length": str(len(self.payload)), "ETag": '"v1"'}
+            def read(inner, _):
+                raise http.client.IncompleteRead(self.payload[:321], 109679)
+        seen = []
+        def transport(request, **kwargs):
+            seen.append(request)
+            if len(seen) == 1:
+                return Incomplete()
+            self.assertEqual(request.get_header("Range"), "bytes=321-")
+            self.assertEqual(request.full_url, "https://example.test/pinned")
+            response = io.BytesIO(self.payload[321:])
+            response.status = 206
+            response.headers = {"Content-Range": "bytes 321-%s/%s" % (len(self.payload)-1, len(self.payload)), "ETag": '"v1"'}
+            return response
+        runtime.download("https://example.test/pinned", self.target, self.sha, cacheRoot=self.cache,
+                         _transport=transport, _sleep=lambda _: None, progress=self.events.append)
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(self.target.read_bytes(), self.payload)
+
+    def test_signed_403_refresh_once_never_store_url(self):
+        calls = []
+        def transport(request, **kwargs):
+            calls.append(request.full_url)
+            raise urllib.error.HTTPError("https://signed.test/asset?secret=token", 403, "secret", {}, io.BytesIO())
+        with self.assertRaises(runtime.DownloadError) as error:
+            runtime.download("https://example.test/pinned", self.target, self.sha, cacheRoot=self.cache,
+                             _transport=transport, _sleep=lambda _: None, progress=self.events.append)
+        self.assertEqual(error.exception.code, "http")
+        self.assertEqual(calls, ["https://example.test/pinned"] * 2)
+        self.assertNotIn("secret", json.dumps(self.events))
+
+    def test_total_deadline_and_disk_failure_no_request(self):
+        with self.assertRaises(runtime.DownloadError) as error:
+            self.fetch(_deadline=0)
+        self.assertEqual(error.exception.code, "timeout")
+        self.assertEqual(self.requests, [])
+        self.target.parent.mkdir(exist_ok=True)
+        self.target.symlink_to(self.root / "missing")
+        with self.assertRaises(runtime.DownloadError) as error:
+            self.fetch()
+        self.assertEqual(error.exception.code, "disk")
+        self.assertEqual(self.requests, [])
+
+    def test_cache_cleanup_keeps_pinned_and_bounds_obsolete(self):
+        import time
+        self.seed(self.payload[:10])
+        for index in range(20):
+            entry = self.cache / ("%064x" % index)
+            entry.mkdir()
+            (entry / "data.part").write_bytes(b"old")
+            os.utime(entry, (0, 0))
+        runtime.cleanup_downloads(self.cache, {self.sha})
+        self.assertTrue((self.cache / self.sha / "data.part").exists())
+        self.assertEqual(len(list(self.cache.iterdir())), 5)
+
+    def test_no_strong_etag_resume_still_requires_pinned_hash(self):
+        self.seed(self.payload[:100], etag=None)
+        self.steps = [(206, {"Content-Range": "bytes 100-%s/%s" % (len(self.payload)-1, len(self.payload))}, self.payload[100:])]
+        self.fetch()
+        self.assertNotIn("If-Range", self.requests[0])
+        self.assertEqual(self.target.read_bytes(), self.payload)
+
+    def test_production_requires_https(self):
+        with self.assertRaises(runtime.DownloadError):
+            runtime.download("http://localhost/asset", self.target, self.sha, cacheRoot=self.cache)
+
+
 class ManagedRuntimeTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
 
     def archive(self, members):
         path = self.root / "archive.tar.gz"
@@ -58,20 +385,22 @@ class ManagedRuntimeTests(unittest.TestCase):
     def test_download_checksum_mismatch_never_replaces_existing(self):
         target = self.root / "artifact"
         target.write_bytes(b"previous")
-        response = io.BytesIO(b"corrupt")
-        response.url = "https://example.test/asset"
-        with patch.object(runtime.urllib.request, "urlopen", return_value=response):
-            with self.assertRaisesRegex(RuntimeError, "checksum"):
-                runtime.download("https://example.test/asset", target, "0" * 64)
+        def transport(*args, **kwargs):
+            response = io.BytesIO(b"corrupt")
+            response.status, response.headers = 200, {}
+            return response
+        with self.assertRaisesRegex(RuntimeError, "checksum"):
+            runtime.download("https://example.test/asset", target, "0" * 64,
+                             _transport=transport, _sleep=lambda _: None)
         self.assertEqual(target.read_bytes(), b"previous")
         self.assertFalse(target.with_name("artifact.partial").exists())
 
     def test_download_verified_atomic_promotion(self):
         target = self.root / "artifact"
         response = io.BytesIO(b"verified")
-        response.url = "https://example.test/asset"
-        with patch.object(runtime.urllib.request, "urlopen", return_value=response):
-            runtime.download("https://example.test/asset", target, runtime.hashlib.sha256(b"verified").hexdigest())
+        response.status, response.headers = 200, {}
+        runtime.download("https://example.test/asset", target, runtime.hashlib.sha256(b"verified").hexdigest(),
+                         _transport=lambda *args, **kwargs: response)
         self.assertEqual(target.read_bytes(), b"verified")
 
     def test_atomic_manifest_failure_preserves_previous(self):
@@ -185,7 +514,7 @@ class ManagedRuntimeTests(unittest.TestCase):
         runtime.atomic_json(self.root / "manifest.json", previous)
         content_hash = runtime.hashlib.sha256(b"pinned").hexdigest()
         commands = []
-        def download(url, target, _):
+        def download(url, target, _, **kwargs):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(b"pinned")
         def extract(archive, target):

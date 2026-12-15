@@ -22,7 +22,10 @@ async function setPresentation(theme: string, locale: string) {
     (theme, locale) => {
       const actions = (
         window as typeof window & {
-          __testActions?: { setTheme(value: string): void; setLocale(value: string): void };
+          __testActions?: {
+            setTheme(value: string): void;
+            setLocale(value: string): void;
+          };
         }
       ).__testActions;
       if (!actions) throw new Error("Missing UI test actions");
@@ -43,7 +46,9 @@ async function setPresentation(theme: string, locale: string) {
   );
 }
 async function expectLocated(id: string) {
-  await $('[data-testid="settings-search-dialog"]').waitForDisplayed({ reverse: true });
+  await $('[data-testid="settings-search-dialog"]').waitForDisplayed({
+    reverse: true,
+  });
   await anchor(id).waitForDisplayed({ timeout: 15000 });
   expect(await anchor(id).getAttribute("data-settings-search-highlighted")).toBe("true");
   await browser.waitUntil(() =>
@@ -136,7 +141,9 @@ describe("设置项模糊搜索", () => {
     await browser.keys("Escape");
     expect(await input().getValue()).toBe("");
     await browser.keys("Escape");
-    await $('[data-testid="settings-search-dialog"]').waitForDisplayed({ reverse: true });
+    await $('[data-testid="settings-search-dialog"]').waitForDisplayed({
+      reverse: true,
+    });
   });
 
   it("SS05：Dexter 设置只读展示真实主进程状态，不触发下载或测试", async () => {
@@ -154,6 +161,10 @@ describe("设置项模糊搜索", () => {
       if (!api?.getDexterRuntimeState) throw new Error("Missing real Dexter runtime bridge");
       return api.getDexterRuntimeState();
     });
+    // 只读验收下载投影，不能为测试触发安装或访问用户运行中的服务。
+    expect(snapshot.download).toBeNull();
+    expect(snapshot.errorCode).toBeNull();
+    expect(await $('[data-testid="dexter-runtime-download"]').isExisting()).toBe(false);
     const panel = $('[data-testid="dexter-runtime"]');
     await panel.waitForDisplayed();
     await browser.waitUntil(

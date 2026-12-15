@@ -1,5 +1,26 @@
 /** Russian translations（缺失 key 由 IntlProvider 回退到 en-US） */
 const ruRU: Record<string, string> = {
+  "settings.dexterRuntime.download.download": "Загрузка",
+  "settings.dexterRuntime.download.resume": "Продолжение загрузки",
+  "settings.dexterRuntime.download.reuse": "Используется проверенный файл",
+  "settings.dexterRuntime.download.wait": "Ожидание повтора",
+  "settings.dexterRuntime.download.bytes": "{downloaded} байт",
+  "settings.dexterRuntime.download.total": "{downloaded} / {total} байт",
+  "settings.dexterRuntime.download.attempt": "Попытка {attempt} из {max}",
+  "settings.dexterRuntime.download.delay": "Повтор через {seconds} с",
+  "settings.dexterRuntime.error.network":
+    "Соединение прервано. Проверьте сеть и повторите; частичные файлы сохранены.",
+  "settings.dexterRuntime.error.timeout": "Время загрузки истекло. Повторите для продолжения.",
+  "settings.dexterRuntime.error.http": "Сервер отклонил загрузку. Повторите позже.",
+  "settings.dexterRuntime.error.checksum":
+    "Проверка целостности не пройдена. Повторите загрузку проверенной копии.",
+  "settings.dexterRuntime.error.disk":
+    "Не удалось сохранить файл. Проверьте место на диске и права доступа.",
+  "settings.dexterRuntime.error.cancelled":
+    "Операция отменена. Следующая установка или восстановление продолжит сохранённую загрузку.",
+  "settings.dexterRuntime.error.exhausted":
+    "Попытки загрузки исчерпаны. Проверьте сеть и повторите установку или восстановление для продолжения.",
+  "settings.dexterRuntime.error.failed": "Ошибка операции. Повторите или восстановите среду.",
   "settings.dexterRuntime.title": "Управляемая среда Dexter",
   "settings.dexterRuntime.description":
     "Локальная среда MLX для macOS Apple Silicon. Загрузка с GitHub и Hugging Face требует места на диске; перед установкой нужно подтверждение в системном диалоге.",

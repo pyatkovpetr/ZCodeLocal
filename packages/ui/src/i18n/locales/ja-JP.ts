@@ -1,5 +1,29 @@
 /** Japanese translations（缺失 key 由 IntlProvider 回退到 en-US） */
 const jaJP: Record<string, string> = {
+  "settings.dexterRuntime.download.download": "ダウンロード中",
+  "settings.dexterRuntime.download.resume": "ダウンロードを再開中",
+  "settings.dexterRuntime.download.reuse": "検証済みファイルを再利用中",
+  "settings.dexterRuntime.download.wait": "再試行を待機中",
+  "settings.dexterRuntime.download.bytes": "{downloaded} バイト",
+  "settings.dexterRuntime.download.total": "{downloaded} / {total} バイト",
+  "settings.dexterRuntime.download.attempt": "試行 {attempt} / {max}",
+  "settings.dexterRuntime.download.delay": "{seconds} 秒後に再試行",
+  "settings.dexterRuntime.error.network":
+    "接続が中断しました。ネットワークを確認して再試行してください。部分ファイルは保存済みです。",
+  "settings.dexterRuntime.error.timeout":
+    "ダウンロードがタイムアウトしました。再試行すると保存済みの進捗から再開します。",
+  "settings.dexterRuntime.error.http":
+    "サーバーがリクエストを拒否しました。後で再試行してください。",
+  "settings.dexterRuntime.error.checksum":
+    "整合性の検証に失敗しました。再試行して検証済みファイルを取得してください。",
+  "settings.dexterRuntime.error.disk":
+    "保存できません。ディスクの空き容量とアクセス権を確認してください。",
+  "settings.dexterRuntime.error.cancelled":
+    "操作をキャンセルしました。次回のインストールまたは修復でダウンロードを再開できます。",
+  "settings.dexterRuntime.error.exhausted":
+    "再試行回数の上限に達しました。接続を確認し、インストールまたは修復を再実行してください。",
+  "settings.dexterRuntime.error.failed":
+    "操作に失敗しました。再試行するかランタイムを修復してください。",
   "settings.dexterRuntime.title": "Dexter 管理ランタイム",
   "settings.dexterRuntime.description":
     "macOS Apple Silicon にローカル MLX 環境をインストールします。GitHub・Hugging Face からのダウンロードにはディスク容量とシステムダイアログでの確認が必要です。",

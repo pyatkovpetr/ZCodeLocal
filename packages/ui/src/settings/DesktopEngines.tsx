@@ -9,7 +9,7 @@ import { useMcpStore } from "@/store/mcpStore.js";
 
 function DexterRuntimePanel({ onInstalled }: { onInstalled: () => Promise<void> }) {
   const platform = usePlatform();
-  const { intl } = useZCodeIntl();
+  const { intl, locale } = useZCodeIntl();
   const text = (key: string) => intl.formatMessage({ id: `settings.dexterRuntime.${key}` });
   const [state, setState] = useState<DexterRuntimeState | null>(null);
   const [commandPending, setCommandPending] = useState(false);
@@ -37,8 +37,8 @@ function DexterRuntimePanel({ onInstalled }: { onInstalled: () => Promise<void> 
     const unsubscribe = onDexterRuntimeState(accept);
     void getDexterRuntimeState()
       .then(accept)
-      .catch((err) => {
-        if (active) setError(() => (active ? String(err) : ""));
+      .catch(() => {
+        if (active) setError(() => (active ? "failed" : ""));
       });
     return () => {
       active = false;
@@ -60,8 +60,8 @@ function DexterRuntimePanel({ onInstalled }: { onInstalled: () => Promise<void> 
       await executeDexterRuntimeCommand(value);
       if (mounted.current && (value.action === "install" || value.action === "repair"))
         await onInstalled();
-    } catch (err) {
-      if (mounted.current) setError(() => (mounted.current ? String(err) : ""));
+    } catch {
+      if (mounted.current) setError(() => (mounted.current ? "failed" : ""));
     } finally {
       if (!cancellation) {
         commandInFlight.current = false;
@@ -75,6 +75,9 @@ function DexterRuntimePanel({ onInstalled }: { onInstalled: () => Promise<void> 
   const working = commandPending || Boolean(state?.operationId);
   const installed = state?.installed === true;
   const ready = state?.status === "ready";
+  const download = state?.download;
+  const bytes = (value: number) =>
+    new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(value);
   return (
     <div
       className="space-y-3 rounded-xl border border-card-border bg-card p-4"
@@ -103,6 +106,55 @@ function DexterRuntimePanel({ onInstalled }: { onInstalled: () => Promise<void> 
           <p className="break-words text-foreground-subtle">{state.stage}</p>
         )}
       </div>
+      {download && (
+        <div
+          data-testid="dexter-runtime-download"
+          className="space-y-1 text-ui-sm text-foreground-subtle"
+          role="status"
+        >
+          <p className="break-all">
+            {download.artifact} · {text(`download.${download.mode}`)}
+          </p>
+          <p className="tabular-nums">
+            {download.totalBytes === null
+              ? intl.formatMessage(
+                  { id: "settings.dexterRuntime.download.bytes" },
+                  { downloaded: bytes(download.downloadedBytes) },
+                )
+              : intl.formatMessage(
+                  { id: "settings.dexterRuntime.download.total" },
+                  {
+                    downloaded: bytes(download.downloadedBytes),
+                    total: bytes(download.totalBytes),
+                  },
+                )}
+            {download.totalBytes !== null && download.totalBytes > 0 && (
+              <>
+                {" "}
+                ·{" "}
+                {new Intl.NumberFormat(locale, {
+                  style: "percent",
+                  maximumFractionDigits: 1,
+                }).format(download.downloadedBytes / download.totalBytes)}
+              </>
+            )}
+          </p>
+          <p>
+            {intl.formatMessage(
+              { id: "settings.dexterRuntime.download.attempt" },
+              { attempt: download.attempt, max: download.maxAttempts },
+            )}
+          </p>
+          {download.retryAfterMs > 0 && (
+            <p>
+              {intl.formatMessage(
+                { id: "settings.dexterRuntime.download.delay" },
+                { seconds: Math.ceil(download.retryAfterMs / 1000) },
+              )}
+            </p>
+          )}
+        </div>
+      )}
       {state?.supported && available && (
         <>
           <div className="flex flex-wrap gap-2">
@@ -186,9 +238,9 @@ function DexterRuntimePanel({ onInstalled }: { onInstalled: () => Promise<void> 
           ))}
         </ul>
       )}
-      {(error || state?.error) && (
+      {(error || state?.error || state?.errorCode) && (
         <p role="alert" className="break-words text-ui-sm text-destructive">
-          {error || state?.error}
+          {text(`error.${state?.errorCode ?? "failed"}`)}
         </p>
       )}
     </div>

@@ -1,5 +1,28 @@
 /** Korean translations（缺失 key 由 IntlProvider 回退到 en-US） */
 const koKR: Record<string, string> = {
+  "settings.dexterRuntime.download.download": "다운로드 중",
+  "settings.dexterRuntime.download.resume": "다운로드 재개 중",
+  "settings.dexterRuntime.download.reuse": "검증된 다운로드 재사용 중",
+  "settings.dexterRuntime.download.wait": "재시도 대기 중",
+  "settings.dexterRuntime.download.bytes": "{downloaded}바이트",
+  "settings.dexterRuntime.download.total": "{downloaded} / {total}바이트",
+  "settings.dexterRuntime.download.attempt": "{max}회 중 {attempt}번째 시도",
+  "settings.dexterRuntime.download.delay": "{seconds}초 후 재시도",
+  "settings.dexterRuntime.error.network":
+    "네트워크가 중단되었습니다. 연결을 확인하고 재시도하세요. 부분 다운로드는 보존됩니다.",
+  "settings.dexterRuntime.error.timeout":
+    "다운로드 시간이 초과되었습니다. 재시도하면 저장된 진행 상황부터 재개합니다.",
+  "settings.dexterRuntime.error.http": "서버가 다운로드 요청을 거부했습니다. 나중에 재시도하세요.",
+  "settings.dexterRuntime.error.checksum":
+    "무결성 검사에 실패했습니다. 검증된 사본을 다운로드하려면 재시도하세요.",
+  "settings.dexterRuntime.error.disk":
+    "다운로드를 저장할 수 없습니다. 디스크 공간과 접근 권한을 확인하세요.",
+  "settings.dexterRuntime.error.cancelled":
+    "작업이 취소되었습니다. 다음 설치 또는 복구에서 부분 다운로드를 재개할 수 있습니다.",
+  "settings.dexterRuntime.error.exhausted":
+    "다운로드 재시도 횟수를 소진했습니다. 연결을 확인한 후 설치 또는 복구를 다시 실행하세요.",
+  "settings.dexterRuntime.error.failed":
+    "작업에 실패했습니다. 재시도하거나 관리 런타임을 복구하세요.",
   "settings.dexterRuntime.title": "Dexter 관리 런타임",
   "settings.dexterRuntime.description":
     "macOS Apple Silicon에 로컬 MLX 환경을 설치합니다. GitHub 및 Hugging Face 다운로드에는 디스크 공간이 필요하며 설치 전 시스템 대화상자에서 확인해야 합니다.",

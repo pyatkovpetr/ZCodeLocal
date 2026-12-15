@@ -1,6 +1,23 @@
 import { requestSecurityMessagesZhCN } from "@/request-security-edition/messages.js";
 /** 中文翻译 */
 const zhCN: Record<string, string> = {
+  "settings.dexterRuntime.download.download": "正在下载",
+  "settings.dexterRuntime.download.resume": "正在续传",
+  "settings.dexterRuntime.download.reuse": "复用已校验下载",
+  "settings.dexterRuntime.download.wait": "等待重试",
+  "settings.dexterRuntime.download.bytes": "{downloaded} 字节",
+  "settings.dexterRuntime.download.total": "{downloaded} / {total} 字节",
+  "settings.dexterRuntime.download.attempt": "第 {attempt} 次尝试，共 {max} 次",
+  "settings.dexterRuntime.download.delay": "{seconds} 秒后重试",
+  "settings.dexterRuntime.error.network": "网络中断。请检查连接后重试；已保留部分下载。",
+  "settings.dexterRuntime.error.timeout": "下载超时。重试可继续已保存的进度。",
+  "settings.dexterRuntime.error.http": "下载服务器拒绝了请求。请稍后重试。",
+  "settings.dexterRuntime.error.checksum": "完整性校验失败。请重试以下载通过校验的副本。",
+  "settings.dexterRuntime.error.disk": "无法保存下载。请检查磁盘空间和访问权限。",
+  "settings.dexterRuntime.error.cancelled": "操作已取消。下次安装或修复时可继续部分下载。",
+  "settings.dexterRuntime.error.exhausted":
+    "下载重试次数已用尽。请检查网络后重新安装或修复以续传。",
+  "settings.dexterRuntime.error.failed": "操作失败。请重试或修复托管环境。",
   "settings.dexterRuntime.title": "Dexter 托管运行环境",
   "settings.dexterRuntime.description":
     "在 macOS Apple Silicon 上安装本地 MLX 环境。从 GitHub 和 Hugging Face 下载需要磁盘空间；安装前须在系统对话框中确认。",
