@@ -10,7 +10,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createZCodeAgentConnectionScope } from "#src/zcode-agent/zcodeAgentConnectionScope.js";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import {
   Emitter,
   Event,
@@ -177,7 +177,7 @@ import {
 } from "#src/session/claude-native/persistImportedClaudeTask.js";
 import {
   canonicalWorkspacePath,
-  cursorProjectSlug,
+  cursorProjectPaths,
   readForeignSessions,
   scanForeignSessions,
 } from "#src/foreign-session-import/index.js";
@@ -2841,18 +2841,12 @@ export function createZCodeTaskServiceAdapter(
     },
 
     async importForeignSessions(params) {
-      const placeholdersPurged = await taskIndexRepo.purgeForeignImportPlaceholderTasks();
-      if (placeholdersPurged > 0) {
-        logger.info(undefined, "[foreign-import] удалены пустые резервы без CLI-фактов", {
-          count: placeholdersPurged,
-        });
-      }
       const transcripts = await readForeignSessions(params.sessions);
       const result: ZCodeImportSessionsResult = { imported: [], skipped: [], failed: [] };
       const normalizeWorkspace = (value: string) =>
         process.platform === "win32" ? value.replaceAll("/", "\\").toLowerCase() : value;
-      const projectPathByCanonical = new Map<string, { path: string; projectId?: string }>();
-      let slugToPath: Map<string, string> | undefined;
+      const projectPathByCanonical = new Map<string, { path: string; projectId: string }>();
+      let slugToPath: Map<string, string | null> | undefined;
       for (const [index, selection] of params.sessions.entries()) {
         const transcript = transcripts[index];
         if (!transcript || transcript.messages.length === 0) {
@@ -2866,89 +2860,72 @@ export function createZCodeTaskServiceAdapter(
         // 项目树按来源目录分组。目录还在就写回那里，并确保同名项目；
         // 目录没了才落到当前打开的工作区，避免这条会话无处显示。
         const requested = params.workspacePath?.trim() ?? "";
-        let sourceDir = transcript.workspacePath?.trim() ?? "";
-        if (!sourceDir && transcript.cursorSlug) {
-          if (!slugToPath) {
-            slugToPath = new Map();
-            try {
-              const repository = await taskIndexRepo.getProjectRepository();
-              const tree = repository.readTree({ includeTasks: false });
-              for (const project of tree.projects) {
-                if (project.deleted) continue;
-                for (const root of project.roots) {
-                  const slug = cursorProjectSlug(canonicalWorkspacePath(root.rootPath));
-                  if (slug && !slugToPath.has(slug)) slugToPath.set(slug, root.rootPath);
-                }
-              }
-            } catch {
-              slugToPath = new Map();
-            }
-          }
-          sourceDir = slugToPath.get(transcript.cursorSlug) ?? "";
-        }
-        const sourceReady = Boolean(sourceDir && existsSync(sourceDir));
-        let workspacePath = sourceReady ? canonicalWorkspacePath(sourceDir) : requested;
-        let linkedProjectId: string | undefined;
-        if (!workspacePath || !existsSync(workspacePath)) {
-          result.skipped.push({
-            provider: transcript.source,
-            sessionId: transcript.sessionId,
-            reason: "workspace_path_missing",
-            ...(transcript.workspacePath ? { workspacePath: transcript.workspacePath } : {}),
-          });
-          continue;
-        }
-        const sameWorkspace = Boolean(
-          params.workspacePath &&
-            normalizeWorkspace(workspacePath) === normalizeWorkspace(params.workspacePath),
-        );
-        if (sourceReady) {
-          const cached = projectPathByCanonical.get(workspacePath);
-          if (cached) {
-            workspacePath = cached.path;
-            linkedProjectId = cached.projectId;
-          } else {
-            const canonical = workspacePath;
-            try {
-              const repository = await taskIndexRepo.getProjectRepository();
-              const tree = repository.readTree({ includeTasks: false });
-              const project = tree.projects.find(
-                (item) =>
-                  !item.deleted &&
-                  item.roots.some((root) => canonicalWorkspacePath(root.rootPath) === canonical),
-              );
-              const stored = project?.roots.find(
-                (root) => canonicalWorkspacePath(root.rootPath) === canonical,
-              )?.rootPath;
-              if (project && stored) {
-                workspacePath = stored;
-                linkedProjectId = project.id;
-              } else {
-                const created = repository.saveProject({ reuseExistingRoot: true, roots: [canonical] });
-                linkedProjectId = created.id;
-              }
-            } catch (error) {
-              logger.warn(undefined, "[foreign-import] не удалось завести проект для исходной папки", {
-                folder: basename(canonical),
-                error,
-              });
-            }
-            projectPathByCanonical.set(canonical, { path: workspacePath, projectId: linkedProjectId });
-          }
-        }
+        let workspacePath = requested;
         try {
-          const migrationSource =
-            transcript.source === "claude" ? "claudeCode" : transcript.source;
+          let sourceDir = transcript.workspacePath?.trim() ?? "";
+          if (!sourceDir && transcript.cursorSlug) {
+            if (!slugToPath) {
+              const repository = await taskIndexRepo.getProjectRepository();
+              const tree = repository.readTree({ includeTasks: false });
+              slugToPath = cursorProjectPaths(
+                tree.projects.flatMap((project) =>
+                  project.roots.map((root) => canonicalWorkspacePath(root.rootPath)),
+                ),
+              );
+            }
+            const path = slugToPath.get(transcript.cursorSlug);
+            if (path === null) throw new Error("project.import-ambiguous-slug");
+            sourceDir = path ?? "";
+          }
+          const sourceReady = Boolean(sourceDir && existsSync(sourceDir));
+          workspacePath = sourceReady ? canonicalWorkspacePath(sourceDir) : requested;
+          if (!workspacePath || !existsSync(workspacePath)) {
+            result.skipped.push({
+              provider: transcript.source,
+              sessionId: transcript.sessionId,
+              reason: "workspace_path_missing",
+              ...(transcript.workspacePath ? { workspacePath: transcript.workspacePath } : {}),
+            });
+            continue;
+          }
+          const canonical = canonicalWorkspacePath(workspacePath);
+          let binding = projectPathByCanonical.get(canonical);
+          if (!binding) {
+            const repository = await taskIndexRepo.getProjectRepository();
+            const matches = repository
+              .readTree({ includeTasks: false })
+              .projects.flatMap((project) => {
+                if (project.deleted) return [];
+                const root = project.roots.find(
+                  (item) => canonicalWorkspacePath(item.rootPath) === canonical,
+                );
+                return root ? [{ projectId: project.id, path: root.rootPath }] : [];
+              });
+            if (matches.length > 1) throw new Error("project.import-ambiguous-root");
+            binding = matches[0];
+            if (!binding && sourceReady) {
+              const project = repository.saveProject({
+                reuseExistingRoot: true,
+                roots: [canonical],
+              });
+              binding = { projectId: project.id, path: canonical };
+            }
+            if (binding) projectPathByCanonical.set(canonical, binding);
+          }
+          if (binding) workspacePath = binding.path;
+          const sameWorkspace =
+            requested &&
+            normalizeWorkspace(canonical) === normalizeWorkspace(canonicalWorkspacePath(requested));
+          const migrationSource = transcript.source === "claude" ? "claudeCode" : transcript.source;
           const finalMeta = await persistForeignSessionImport({
             taskIndexRepo,
-            getProjectRepository: () => taskIndexRepo.getProjectRepository(),
             transcript,
             workspacePath,
             ...(sameWorkspace && params.workspaceIdentity
               ? { workspaceIdentity: params.workspaceIdentity }
               : {}),
             migrationSource,
-            linkedProjectId,
+            linkedProjectId: binding?.projectId,
           });
           rememberIndexedTaskMeta(finalMeta);
           emitWorkspaceTaskListChanged(
@@ -2967,6 +2944,7 @@ export function createZCodeTaskServiceAdapter(
             workspacePath: finalMeta.workspacePath,
           });
         } catch (error) {
+          projectPathByCanonical.delete(canonicalWorkspacePath(workspacePath));
           result.failed.push({
             provider: transcript.source,
             sessionId: transcript.sessionId,

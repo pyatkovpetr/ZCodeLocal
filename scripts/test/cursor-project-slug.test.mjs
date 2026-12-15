@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import {
   cursorProjectSlug,
+  cursorProjectPaths,
   cursorSlugFromTranscript,
 } from "../../packages/services/src/foreign-session-import/sessionFiles.ts";
 
@@ -16,4 +17,16 @@ test("Cursor 目录名和真实路径是同一个项目", () => {
     ),
     "d-WORK-ORION-Orion",
   );
+});
+
+test("Cursor macOS paths use the project directory slug", () => {
+  assert.equal(cursorProjectSlug("/Users/petr/WORK/localsuno"), "Users-petr-WORK-localsuno");
+  assert.equal(cursorProjectSlug("/Users/petr/WORK/one_two"), "Users-petr-WORK-one-two");
+  assert.equal(cursorProjectSlug("relative/path"), "");
+});
+
+test("Cursor cannot pick a project by scan order when two paths share a slug", () => {
+  const paths = cursorProjectPaths(["/home/a-b", "/home/a/b", "/home/a-b", "/home/x", "/home/x"]);
+  assert.equal(paths.get("home-a-b"), null);
+  assert.equal(paths.get("home-x"), "/home/x");
 });

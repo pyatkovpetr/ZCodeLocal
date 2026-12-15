@@ -9,6 +9,7 @@ Host 项目组织态的持久化升级。调用者持有 app SQLite 连接，CLI
 - ID 沿用 CLI 的四位递增序号 + snake_case 名称，两个库独立编号；开发期旧 ID 的本机更名不修改 SQL/checksum 或重新执行转换。
 - 初始 cli\_\* 从旧列复制一次，之后只由 syncer 写。handoff_pending 为意图与首次判定 bit；NULL project_id 是合法最终组织态。
 - 老版本新写行以 host_id IS NULL 识别，同一事务补身份、首次归位与 bit 8；用户在新版移出/新建的空归属不能再次自动分配。
+- 显式外部导入可在 applyCliFacts 的写事务内传入 importProjectId，只允许同 Host 唯一有效 root 的新任务或未归类导入记录；目标失效或已有其他归属则回滚。普通同步不传该参数。
 - 普通发现同 host 唯一 root 匹配才归位，主要目录没有优先级。Group 保留独立组织态，不转换为项目。
 - fork 首次接纳与子行 INSERT 同事务，按可信 hostId/workspaceKey/父 taskId 继承父 project_id（含 NULL）；父归属未就绪、身份不符或项目引用缺失则回滚。已接纳行不重算，不覆盖后续用户移动，也不批量修复旧空归属。
 - settings 的 remote 条目只首次导入本机入口缓存，不能变成本机权威 project；普通启动不再导入。

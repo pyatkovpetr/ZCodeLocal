@@ -238,6 +238,7 @@ export function admitTaskIdentity(
     forkedFromTaskId?: string;
   },
   ownerHostId?: string,
+  importProjectId?: string,
 ): void {
   const key = resolveWorkspaceKey(task);
   const hostId = ensureHost(db, key, ownerHostId);
@@ -254,6 +255,32 @@ export function admitTaskIdentity(
         forked_from_task_id: string | null;
       }
     | undefined;
+  // 导入不再事后 moveTask：缓存的项目可能已删除、改根或出现重名目录，必须在事务内复核。
+  if (importProjectId !== undefined) {
+    if (
+      !existing ||
+      existing.host_id !== hostId ||
+      existing.forked_from_task_id ||
+      uniqueRootProject(db, hostId, task.workspacePath) !== importProjectId
+    ) {
+      throw new Error("project.import-root-mismatch");
+    }
+    const result = db
+      .prepare(`UPDATE tasks SET project_id=?,handoff_pending=handoff_pending | ?
+      WHERE workspace_key=? AND task_id=? AND host_id=? AND root_path=? AND worktree_root IS NULL
+        AND deleted=0 AND coalesce(cli_deleted,0)=0 AND (project_id IS NULL OR project_id=?)`)
+      .run(
+        importProjectId,
+        OWNERSHIP_DECIDED,
+        key,
+        task.taskId,
+        hostId,
+        task.workspacePath,
+        importProjectId,
+      );
+    if (!result.changes) throw new Error("project.import-ownership-conflict");
+    return;
+  }
   if (!existing) return;
   if (existing.host_id != null) {
     // 已判定的 NULL 是用户组织态；只补齐同一远端 owner 尚未完成判定的历史交接。

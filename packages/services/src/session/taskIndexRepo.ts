@@ -925,33 +925,6 @@ export class TaskIndexRepo {
     return rows.map((row) => ({ meta: rowToMeta(row), handoffPending: row.handoff_pending ?? 0 }));
   }
 
-  /** Снять «пустые» резервы import/createSession без CLI-фактов (offline agent). */
-  async purgeForeignImportPlaceholderTasks(): Promise<number> {
-    await this.ensureReady();
-    return this.enqueueWrite(
-      { workspacePath: "__foreign-import-maintenance__", taskId: "purge-placeholders" },
-      () => {
-        const db = this.getDatabase();
-        db.exec("BEGIN IMMEDIATE");
-        try {
-          const changes = Number(
-            db
-              .prepare(
-                `DELETE FROM tasks WHERE cli_created_at IS NULL AND provider IS NULL
-                 AND deleted=0 AND coalesce(cli_deleted,0)=0`,
-              )
-              .run().changes,
-          );
-          db.exec("COMMIT");
-          return changes;
-        } catch (error) {
-          if (db.isTransaction) db.exec("ROLLBACK");
-          throw error;
-        }
-      },
-    );
-  }
-
   /** CLI 确认 child 后移除旧版本误建的派生行，不修改会话正文或 CLI deleted。 */
   async removeSubagentIndexRow(target: {
     workspacePath: string;
@@ -1007,6 +980,7 @@ export class TaskIndexRepo {
 
   /** 仅 syncer 调用：CLI 事实是唯一来源，组织态写者不得合成这些值。 */
   async applyCliFacts(params: {
+    importProjectId?: string;
     meta: ZCodeTaskMeta;
     titleSource?: string;
     lastOutcome?: "completed" | "interrupted" | "error";
@@ -1065,7 +1039,12 @@ export class TaskIndexRepo {
         db.prepare(
           "UPDATE tasks SET forked_from_task_id=coalesce(forked_from_task_id,?) WHERE workspace_key=? AND task_id=?",
         ).run(params.meta.forkedFromTaskId ?? null, workspaceKey(params.meta), params.meta.taskId);
-        projectStorage.admitTaskIdentity(db, params.meta, this.storageHostId);
+        projectStorage.admitTaskIdentity(
+          db,
+          params.meta,
+          this.storageHostId,
+          params.importProjectId,
+        );
         const persisted = this.getTaskRow(params.meta)!;
         this.admitTaskGroup(
           rowToMeta(persisted),

@@ -28,5 +28,7 @@ export interface ProjectStorageContract {
     db: DatabaseSync,
     task: ProjectTaskRef & { forkedFromTaskId?: string },
     hostId?: string,
+    /** 仅显式外部导入：在同一写事务复核目标并补齐空归属。 */
+    importProjectId?: string,
   ): void;
 }

@@ -9,4 +9,4 @@ export type {
   ForeignSessionVerdict,
 } from "./contract.js";
 export { readForeignSessions, scanForeignSessions } from "./scan.js";
-export { canonicalWorkspacePath, cursorProjectSlug } from "./sessionFiles.js";
+export { canonicalWorkspacePath, cursorProjectPaths, cursorProjectSlug } from "./sessionFiles.js";

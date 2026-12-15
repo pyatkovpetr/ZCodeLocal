@@ -19,7 +19,7 @@ import {
   collectCursorFolders,
   collectKimi,
   cursorFolderSessionId,
-  cursorProjectSlug,
+  cursorProjectPaths,
   cursorSlugFromTranscript,
   cursorUserDir,
   fileTime,
@@ -90,7 +90,8 @@ function clip(text: string): string {
 function titleFrom(explicit: string, userText: string): string {
   const fromName = stripForeignSessionNoise(explicit).replace(/\s+/g, " ").trim();
   const fromUser = stripForeignSessionNoise(userText).replace(/\s+/g, " ").trim();
-  const named = fromName && !fromName.startsWith("<") && !isPlaceholderForeignTitle(fromName) ? fromName : "";
+  const named =
+    fromName && !fromName.startsWith("<") && !isPlaceholderForeignTitle(fromName) ? fromName : "";
   const clean = named || (fromUser.startsWith("<") ? "" : fromUser);
   if (!clean) return "Imported session";
   return clean.length > 80 ? `${clean.slice(0, 79)}…` : clean;
@@ -123,7 +124,12 @@ function emptyDraft(source: ForeignSessionSource, sessionId: string, updatedAt: 
   };
 }
 
-function pushMessage(draft: Draft, role: "user" | "assistant", content: string, timestamp: number): void {
+function pushMessage(
+  draft: Draft,
+  role: "user" | "assistant",
+  content: string,
+  timestamp: number,
+): void {
   const normalized = content.replace(/\r\n/g, "\n").trim();
   // 先去掉环境块，再截断。反过来会把请求切掉，标题又变回 <environment_context>。
   const visible = stripForeignSessionNoise(normalized);
@@ -296,29 +302,37 @@ async function parseJsonl(
   const draft = emptyDraft(source, sessionId, updatedAt);
   let userAppends = 0;
   let records = 0;
-  await forEachJsonLine(file, (row) => {
-    records += 1;
-    const timestamp = stamp(row.timestamp ?? row.time, draft.updatedAt);
-    if (source === "claude") applyClaude(draft, row, timestamp);
-    else if (source === "cursor") applyCursorFolder(draft, row, timestamp);
-    else if (source === "codex") applyCodex(draft, row, timestamp);
-    else if (wire) applyKimiWire(draft, row, timestamp);
-    else applyKimiContext(draft, row, timestamp);
-    if (wire && row.type === "context.append_message") {
-      const message = row.message as { role?: unknown } | undefined;
-      if (message?.role === "user") userAppends += 1;
-    }
-    if (source === "codex" && row.type === "session_meta") {
-      const payload = row.payload as { id?: unknown; session_id?: unknown } | undefined;
-      const id = payload?.id ?? payload?.session_id;
-      if (typeof id === "string" && id.trim()) draft.sessionId = id.trim();
-    }
-  }, () => records >= RECORD_CAP || draft.messages.length >= MAX_MESSAGES);
+  await forEachJsonLine(
+    file,
+    (row) => {
+      records += 1;
+      const timestamp = stamp(row.timestamp ?? row.time, draft.updatedAt);
+      if (source === "claude") applyClaude(draft, row, timestamp);
+      else if (source === "cursor") applyCursorFolder(draft, row, timestamp);
+      else if (source === "codex") applyCodex(draft, row, timestamp);
+      else if (wire) applyKimiWire(draft, row, timestamp);
+      else applyKimiContext(draft, row, timestamp);
+      if (wire && row.type === "context.append_message") {
+        const message = row.message as { role?: unknown } | undefined;
+        if (message?.role === "user") userAppends += 1;
+      }
+      if (source === "codex" && row.type === "session_meta") {
+        const payload = row.payload as { id?: unknown; session_id?: unknown } | undefined;
+        const id = payload?.id ?? payload?.session_id;
+        if (typeof id === "string" && id.trim()) draft.sessionId = id.trim();
+      }
+    },
+    () => records >= RECORD_CAP || draft.messages.length >= MAX_MESSAGES,
+  );
   if (wire && userAppends > 0) {
     draft.userTexts = [];
     draft.messages = draft.messages.filter((message) => message.role !== "user");
     await forEachJsonLine(file, (row) => {
-      if (row.type !== "context.append_message" || !row.message || typeof row.message !== "object") {
+      if (
+        row.type !== "context.append_message" ||
+        !row.message ||
+        typeof row.message !== "object"
+      ) {
         return;
       }
       const message = row.message as Record<string, unknown>;
@@ -336,12 +350,7 @@ async function parseJsonl(
 }
 
 function linkSharedProjectPaths(drafts: Draft[]): void {
-  const bySlug = new Map<string, string>();
-  for (const draft of drafts) {
-    if (!draft.workspacePath) continue;
-    const slug = cursorProjectSlug(draft.workspacePath);
-    if (slug && !bySlug.has(slug)) bySlug.set(slug, draft.workspacePath);
-  }
+  const bySlug = cursorProjectPaths(drafts.map((draft) => draft.workspacePath));
   for (const draft of drafts) {
     if (draft.workspacePath || !draft.cursorSlug) continue;
     const match = bySlug.get(draft.cursorSlug);
@@ -419,7 +428,9 @@ async function loadCursorProjects(): Promise<Map<string, string>> {
         const row = db
           .prepare("SELECT CAST(value AS TEXT) AS value FROM ItemTable WHERE key = ?")
           .get("composer.composerData") as { value?: string } | undefined;
-        const parsed = row?.value ? (JSON.parse(row.value) as { allComposers?: { composerId?: string }[] }) : undefined;
+        const parsed = row?.value
+          ? (JSON.parse(row.value) as { allComposers?: { composerId?: string }[] })
+          : undefined;
         for (const composer of parsed?.allComposers ?? []) {
           if (composer.composerId && folder) projects.set(composer.composerId, folder);
         }
@@ -472,13 +483,15 @@ async function parseCursor(limit: number): Promise<Draft[]> {
     for (const idRow of ids) {
       await yieldToHost();
       if (!idRow.id) continue;
-      const row = rowById.get(`composerData:${idRow.id}`) as {
-        name: string | null;
-        updated: number | null;
-        created: number | null;
-        headers: string | null;
-        conversation: string | null;
-      } | undefined;
+      const row = rowById.get(`composerData:${idRow.id}`) as
+        | {
+            name: string | null;
+            updated: number | null;
+            created: number | null;
+            headers: string | null;
+            conversation: string | null;
+          }
+        | undefined;
       if (!row) continue;
       const id = idRow.id;
       const updatedAt = stamp(row.updated, Date.now());
@@ -582,7 +595,9 @@ async function scanSourceQuick(
       await yieldToHost();
       const id = basename(file).match(FILE_UUID)?.[0] ?? sessionIdFromFile(file);
       const known = titles.get(id);
-      drafts.push(listedDraft(source, id, known?.title ?? "", known?.updatedAt || (await fileTime(file))));
+      drafts.push(
+        listedDraft(source, id, known?.title ?? "", known?.updatedAt || (await fileTime(file))),
+      );
     }
     return { status, drafts };
   }

@@ -25,10 +25,23 @@ export function canonicalWorkspacePath(input: string): string {
 }
 
 export function cursorProjectSlug(directory: string): string {
+  // macOS 的 Cursor 项目目录不含盘符，例如 /Users/me/repo → Users-me-repo。
+  if (directory.startsWith("/")) return directory.slice(1).replace(/[/_]/gu, "-");
   const canonical = directory.replace(/\//g, "\\");
   const match = /^([A-Za-z]):\\(.*)$/u.exec(canonical);
   if (!match?.[1] || match[2] === undefined) return "";
   return `${match[1].toLowerCase()}-${match[2].replace(/[\\_]/g, "-")}`;
+}
+
+export function cursorProjectPaths(paths: Iterable<string>): Map<string, string | null> {
+  const result = new Map<string, string | null>();
+  for (const path of paths) {
+    const slug = cursorProjectSlug(path);
+    if (!slug) continue;
+    const prior = result.get(slug);
+    result.set(slug, prior === undefined || prior === path ? path : null);
+  }
+  return result;
 }
 
 export function cursorSlugFromTranscript(file: string): string {
@@ -139,7 +152,10 @@ async function newestFiles(files: string[], cap: number): Promise<string[]> {
 }
 
 export function sessionIdFromFile(file: string): string {
-  return basename(file).replace(/\.jsonl\.zst$/u, "").replace(/\.jsonl$/u, "").replace(/\.zst$/u, "");
+  return basename(file)
+    .replace(/\.jsonl\.zst$/u, "")
+    .replace(/\.jsonl$/u, "")
+    .replace(/\.zst$/u, "");
 }
 
 export function cursorFolderSessionId(file: string): string {

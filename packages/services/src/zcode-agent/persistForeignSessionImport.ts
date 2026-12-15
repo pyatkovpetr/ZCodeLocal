@@ -8,7 +8,6 @@ import {
   buildSearchableTextFromMessages,
   writeImportedClaudeTaskSnapshot,
 } from "#src/session/claude-native/persistImportedClaudeTask.js";
-import type { ProjectRepositoryContract } from "#src/project-storage/contract.js";
 import type { TaskIndexRepo } from "#src/session/taskIndexRepo.js";
 
 function wholeTimestamp(value: number | undefined, fallback: number): number {
@@ -23,7 +22,6 @@ function wholeTimestamp(value: number | undefined, fallback: number): number {
  */
 export async function persistForeignSessionImport(params: {
   taskIndexRepo: TaskIndexRepo;
-  getProjectRepository: () => Promise<ProjectRepositoryContract>;
   transcript: ForeignSessionTranscript;
   workspacePath: string;
   workspaceIdentity?: string;
@@ -56,6 +54,7 @@ export async function persistForeignSessionImport(params: {
   );
 
   const meta = await params.taskIndexRepo.applyCliFacts({
+    importProjectId: params.linkedProjectId,
     meta: {
       ...sessionFile.meta,
       workspacePath: params.workspacePath,
@@ -94,23 +93,6 @@ export async function persistForeignSessionImport(params: {
     taskId: finalMeta.taskId,
     patch: { archived: false },
   });
-
-  if (params.linkedProjectId) {
-    try {
-      const repository = await params.getProjectRepository();
-      repository.moveTask({
-        task: {
-          taskId: finalMeta.taskId,
-          workspacePath: finalMeta.workspacePath,
-          ...(finalMeta.workspaceIdentity ? { workspaceIdentity: finalMeta.workspaceIdentity } : {}),
-        },
-        projectId: params.linkedProjectId,
-        addMissingRoot: true,
-      });
-    } catch {
-      // uniqueRootProject уже мог назначить проект; move — уточнение привязки.
-    }
-  }
 
   return finalMeta;
 }
