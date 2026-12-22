@@ -8,8 +8,8 @@ import { useMcpStore } from "@/store/mcpStore.js";
 
 export function DesktopEngines({ linux }: { linux: boolean }) {
   const platform = usePlatform();
-  const { intl } = useZCodeIntl();
-  const ru = intl.locale.startsWith("ru");
+  const { locale } = useZCodeIntl();
+  const ru = locale === "ru-RU";
   const [records, setRecords] = useState<NativeMcpServerRecord[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
