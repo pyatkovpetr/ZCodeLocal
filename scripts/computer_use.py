@@ -148,7 +148,11 @@ def dexter(path):
             raise RuntimeError('Install desktop engines first')
         register(AI, sys.executable, ['-I', str(launcher), 'local-dexter', exe], {'DEXTER_IDLE_S': '300'})
     elif sys.platform == 'darwin':
-        register(AI, exe, [], {'DEXTER_SERVER_URL': 'ws://127.0.0.1:8765/ws'})
+        launcher = ROOT / 'computer_use.py'
+        if not launcher.exists():
+            raise RuntimeError('Install desktop engines first')
+        register(AI, sys.executable, ['-I', str(launcher), 'local-dexter', exe],
+                 {'DEXTER_SERVER_URL': 'ws://127.0.0.1:8765/ws'})
     else:
         raise RuntimeError('No stable Dexter desktop client for Linux')
 
@@ -201,17 +205,65 @@ def serve():
     commands = json.loads((ROOT / 'engines.json').read_bytes())
     proc, first = start(commands, os.getenv(MODE, 'auto'), sys.stdin.buffer.readline())
 
+    relay(proc, first)
+
+
+def dexter_catalog(line):
+    # ZCode validates oneOf locally but treats bare $ref nodes as unconstrained.
+    # Inline only Dexter's small, non-recursive ActArgs schema, never tool calls.
+    if b'"tools"' not in line:
+        return line
+    message = json.loads(line)
+    result = message.get('result') if isinstance(message, dict) else None
+    if not isinstance(result, dict) or not isinstance(result.get('tools'), list):
+        return line
+    for tool in result['tools']:
+        if not isinstance(tool, dict) or tool.get('name') != 'act':
+            continue
+        schema = tool.get('inputSchema', {})
+        definitions = schema.get('$defs')
+        if not definitions:
+            return line
+        budget = 4096
+
+        def expand(node, stack=()):
+            nonlocal budget
+            budget -= 1
+            if budget < 0:
+                raise ValueError('Dexter schema expansion limit')
+            if isinstance(node, list):
+                return [expand(item, stack) for item in node]
+            if not isinstance(node, dict):
+                return node
+            ref = node.get('$ref')
+            if ref is not None:
+                if not ref.startswith('#/$defs/') or ref in stack or len(stack) > 12:
+                    raise ValueError('Unsupported Dexter reference')
+                return expand({**definitions[ref[8:]], **{k: v for k, v in node.items() if k != '$ref'}},
+                              (*stack, ref))
+            return {k: expand(v, stack) for k, v in node.items() if k not in ('$defs', 'discriminator')}
+
+        try:
+            tool['inputSchema'] = expand(schema)
+        except (KeyError, ValueError, TypeError, AttributeError):
+            return line
+        return json.dumps(message, separators=(',', ':')).encode() + b'\n'
+    return line
+
+
+def relay(proc, first=None, transform=None):
     def output():
         try:
             for line in proc.stdout:
-                sys.stdout.buffer.write(line)
+                sys.stdout.buffer.write(transform(line) if transform else line)
                 sys.stdout.buffer.flush()
         except BrokenPipeError:
             proc.terminate()
 
     try:
-        sys.stdout.buffer.write(first)
-        sys.stdout.buffer.flush()
+        if first is not None:
+            sys.stdout.buffer.write(first)
+            sys.stdout.buffer.flush()
         reader = threading.Thread(target=output, daemon=True)
         reader.start()
         for line in sys.stdin.buffer:
@@ -237,8 +289,14 @@ if __name__ == '__main__':
         # Windows starts its own model only when no server URL is supplied.
         os.environ.pop('DEXTER_SERVER_URL', None)
         os.environ.pop('DEXTER_API_KEY', None)
-        raise SystemExit(subprocess.call([str(options.path), 'mcp']))
-    if options.action == 'install':
+        command = [str(options.path)]
+        if sys.platform == 'win32':
+            command.append('mcp')
+        elif sys.platform == 'darwin':
+            os.environ['DEXTER_SERVER_URL'] = 'ws://127.0.0.1:8765/ws'
+        relay(subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE),
+              transform=dexter_catalog)
+    elif options.action == 'install':
         install(options.cache, options.mac_driver)
     elif options.action == 'dexter':
         dexter(options.path)

@@ -34,11 +34,27 @@ class DesktopTest(unittest.TestCase):
             config.write_text(json.dumps(data))
             cua.register(cua.NAME, 'python', [], {})
             self.assertEqual(json.loads(config.read_bytes()), data)
-            with patch.object(sys, 'platform', 'darwin'):
+            with patch.object(sys, 'platform', 'darwin'), patch.object(cua, 'ROOT', Path(directory)):
+                (cua.ROOT / 'computer_use.py').touch()
                 cua.dexter(Path(sys.executable))
             ai = json.loads(config.read_bytes())['mcp']['servers'][cua.AI]
             self.assertFalse(ai['enabled'])
             self.assertEqual(ai['env']['DEXTER_SERVER_URL'], 'ws://127.0.0.1:8765/ws')
+
+    def test_dexter_catalog(self):
+        schema = {'$defs': {'Wait': {'required': ['tool', 'seconds'],
+                                    'properties': {'tool': {'const': 'wait'}}}},
+                  'properties': {'actions': {'items': {'oneOf': [{'$ref': '#/$defs/Wait'}]}}}}
+        tool = {'name': 'act', 'inputSchema': schema}
+        line = json.dumps({'result': {'tools': [tool]}}).encode() + b'\n'
+        result = json.loads(cua.dexter_catalog(line))['result']['tools'][0]['inputSchema']
+        self.assertEqual(result['properties']['actions']['items']['oneOf'], [schema['$defs']['Wait']])
+        self.assertNotIn('$defs', result)
+        schema['$defs']['Wait'] = {'$ref': '#/$defs/Wait'}
+        recursive = json.dumps({'result': {'tools': [tool]}}).encode() + b'\n'
+        self.assertEqual(cua.dexter_catalog(recursive), recursive)
+        response = b'{"result":{"content":[{"text":"tools"}]}}\n'
+        self.assertEqual(cua.dexter_catalog(response), response)
 
     def test_fallback(self):
         fake = [sys.executable, '-c', 'import json; input(); print(json.dumps(dict(id=1,result=dict(capabilities=dict(tools={})))))']
