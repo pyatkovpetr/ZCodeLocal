@@ -59,6 +59,8 @@ export async function previewContextComposition(
     registry: runtime.getToolRegistry(),
     entries,
     applyCacheControl: true,
+    // 预演即主循环下一个请求；AntiLoop 与真实请求同一入口（repeated-safe-read-projection.md）。
+    antiLoopSafeReads: true,
   });
   return classifyContextComposition({
     sections: contextResult.sections,

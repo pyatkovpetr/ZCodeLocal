@@ -213,6 +213,8 @@ export async function runRegularTurnLoop(
       registry: this.getToolRegistry(),
       entries: requestEntries,
       applyCacheControl: true,
+      // AntiLoop 只折叠本请求里连续重复的安全只读结果；历史与落盘不变（repeated-safe-read-projection.md）。
+      antiLoopSafeReads: true,
     });
     // 主会话没有可用的 prompt 快照时，按本次请求的前缀记录 system。
     await recordPromptSnapshot(this, {

@@ -2278,6 +2278,10 @@ exceptions:
     rule: unmanaged-new-file
     paths: [ apps/zcode-cli/packages/core/src/runtime/helpers/prompt-snapshot.ts ]
     reason: 主会话已发 system 的快照读写放在 runtime/helpers 的独立小文件（apps/zcode-cli/docs/design/v2/loop/prompt-snapshot.md）；数据存在现有 session_entry（类型 runtime/prompt_snapshot），不改表，只被同包的 turn-loop、resume、compact-active、session-fork 与 rebuildContextPrefix 引用，Core 模块边界不变，接管整个 zcode-cli 目录不在本次范围内。
+  - id: repeated-safe-read-projection-unmanaged-new-file
+    rule: unmanaged-new-file
+    paths: [ apps/zcode-cli/packages/core/src/runtime/helpers/repeated-safe-read-projection.ts ]
+    reason: 主 agent loop 请求投影里连续重复安全只读结果的纯函数折叠（apps/zcode-cli/docs/design/v2/model/repeated-safe-read-projection.md）；只被同包的 provider-request-messages 与 runtime-provider-request-messages 引用，不改 canonical history、落盘与工具契约，Core 模块边界不变，接管整个 zcode-cli 目录不在本次范围内。
   - id: gen-ui-output-fork-session-unmanaged-edit
     rule: unmanaged-new-file
     paths: [ apps/zcode-cli/packages/core/src/runtime/helpers/gen-ui-output.ts ]

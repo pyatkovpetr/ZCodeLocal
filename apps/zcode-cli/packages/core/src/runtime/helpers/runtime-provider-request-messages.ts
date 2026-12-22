@@ -2,6 +2,9 @@ import { buildToolExposure } from "../../tool/search/exposure.js";
 import type { ToolSearchMcpState, ModelToolContract } from "@zcode/contracts";
 import type { RuntimeMessageEntry } from "../../agent/message-history.js";
 import type { ToolRegistry } from "../../tool/registry.js";
+import { readToolEntry } from "../../tool/handlers/read.js";
+import { globToolEntry } from "../../tool/handlers/glob.js";
+import { grepToolEntry } from "../../tool/handlers/grep.js";
 import type { Model } from "../deps.js";
 import type { AgentRuntimeConfig } from "../types.js";
 import {
@@ -39,6 +42,23 @@ interface MessageProjectionInput {
   skipCacheWrite?: boolean;
   model: Model;
   loadedToolCallIds?: ReadonlySet<string>;
+  /** AntiLoop 折叠名单；省略时请求投影不去重（repeated-safe-read-projection.md）。 */
+  safeReadOnlyToolNames?: ReadonlySet<string>;
+}
+
+/**
+ * AntiLoop 候选工具名：只有注册表指向内置 handler 的 Read/Glob/Grep。
+ * 修复原因：MCP/插件可以同名注册；只看名字会把非内置读取的唯一结果折叠掉。
+ */
+export function resolveSafeReadOnlyToolNames(
+  registry: Pick<ToolRegistry, "get"> | undefined,
+): ReadonlySet<string> | undefined {
+  if (!registry) return undefined;
+  const names = new Set<string>();
+  for (const entry of [readToolEntry, globToolEntry, grepToolEntry]) {
+    if (registry.get(entry.metadata.name) === entry) names.add(entry.metadata.name);
+  }
+  return names;
 }
 
 // Bug 根因：辅助请求分别组装历史和 tools 时，曾按模型能力保留引用却发送 tools: []。
@@ -49,6 +69,8 @@ export function prepareRuntimeProviderRequest(
     tools: readonly ModelToolContract[];
     registry?: Pick<ToolRegistry, "get">;
     prompt?: string;
+    /** 主 agent loop 显式开启 AntiLoop；辅助请求（compact/估算/Memory/目标校验）不传。 */
+    antiLoopSafeReads?: boolean;
   },
 ) {
   const exposure = buildToolExposure({
@@ -68,6 +90,9 @@ export function prepareRuntimeProviderRequest(
     loadedToolCallIds: exposure.loadedToolCallIds,
     applyCacheControl: input.applyCacheControl,
     skipCacheWrite: input.skipCacheWrite,
+    safeReadOnlyToolNames: input.antiLoopSafeReads
+      ? resolveSafeReadOnlyToolNames(input.registry)
+      : undefined,
   });
   return {
     request: {

@@ -31,6 +31,7 @@ import {
   wrapSystemReminderForSource,
   type SystemReminderSource,
 } from "../../system-reminder/source.js";
+import { projectRepeatedSafeReadResults } from "./repeated-safe-read-projection.js";
 
 export interface ProviderRequestMessageProjectionResult {
   messages: ModelInputMessage[];
@@ -72,6 +73,11 @@ export function buildProviderRequestMessages(input: {
   /** 由模型请求能力决定；不传时保留没有可见内容的回复（OpenAI 兼容协议、估算与 microcompact）。 */
   dropReasoningOnlyOrBlankAssistants?: boolean;
   loadedToolCallIds?: ReadonlySet<string>;
+  /**
+   * AntiLoop：连续重复的安全只读结果在**请求投影**里折叠，只留最后一对；
+   * 省略时不去重。canonical history、落盘与冷恢复不感知（repeated-safe-read-projection.md）。
+   */
+  safeReadOnlyToolNames?: ReadonlySet<string>;
 }): ProviderRequestMessageProjectionResult {
   const useMidConversationSystem = input.useMidConversationSystem !== false;
   const origins = new ProviderEntryOrigins();
@@ -96,10 +102,17 @@ export function buildProviderRequestMessages(input: {
   const midSystemProjection = useMidConversationSystem
     ? projectMidConversationSystemEntries(reorderResult.entries, origins)
     : { entries: reorderResult.entries };
-  const projectedEntries = deriveGenUiStates(
+  const visibleEntries = deriveGenUiStates(
     moveLegacySystemRemindersAfterToolResultRun(midSystemProjection.entries),
     origins,
   );
+  // AntiLoop：只折叠请求投影里连续重复的安全只读结果；canonical history 不变。
+  // 修复原因：模型在已拿到结果后连续重复同一读取会形成 tool loop，重复副本还会膨胀上下文；
+  // 成对删除不会给任何 provider 留下悬空 tool id（repeated-safe-read-projection.md）。
+  const projectedEntries =
+    input.safeReadOnlyToolNames === undefined
+      ? visibleEntries
+      : projectRepeatedSafeReadResults(visibleEntries, input.safeReadOnlyToolNames).entries;
   // media-budget 在 provider-clean messages 上运行，必须在剥离 metadata 前记录
   // latest real user 的 projection 后索引，避免用户 literal system-reminder 被误当成 meta。
   const latestRealUserMessageIndex = origins.latestRealUserIndex(projectedEntries, input.entries);
